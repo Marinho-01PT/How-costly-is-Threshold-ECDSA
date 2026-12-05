@@ -1,0 +1,11 @@
+network,delay_ms,config,mean_ms,sig_per_s,source_file
+localhost,0,original,2262.0,0.442,matrix-2026-11-26-localhost.csv
+localhost,0,all_combined,16.0,62.0,matrix-2026-11-26-localhost.csv
+docker,20,original,1268.0281,0.789,matrix-docker-20ms.csv
+docker,20,all_combined,69.2862,14.433,matrix-docker-20ms.csv
+docker,50,original,1479.5253,0.676,matrix-docker-50ms.csv
+docker,50,all_combined,122.9686,8.132,matrix-docker-50ms.csv
+docker,100,original,1888.5713,0.53,matrix-docker-100ms.csv
+docker,100,all_combined,239.7889,4.17,matrix-docker-100ms.csv
+wifi_hotspot_real,unmeasured,original,2207.0,,matrix-2026-12-03.csv
+wifi_hotspot_real,unmeasured,all_combined,42.3,,matrix-2026-12-03.csv

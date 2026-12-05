@@ -1,11 +1,10 @@
 # Two parties on one laptop, connected by a Docker network.
 #
 #   docker compose up -d bob
-#   docker compose run --rm alice
+#   docker compose exec bob tc qdisc replace dev eth0 root netem delay 20ms
+#   LABEL=docker-20ms docker compose run --rm alice
 #
-# Add delay to Bob's replies (adds that much to every round trip):
-#   docker compose exec bob tc qdisc replace dev eth0 root netem delay 50ms
-# Remove it again:
+# Remove the delay again:
 #   docker compose exec bob tc qdisc del dev eth0 root
 services:
   bob:
@@ -15,8 +14,9 @@ services:
 
   alice:
     build: .
-    command: ["--role", "alice", "--peer", "bob:5000", "--task", "echo",
-              "--rounds", "200", "--label", "docker", "--out", "benchmark/results/results.csv"]
+    command: ["--role", "alice", "--peer", "bob:5000", "--task", "matrix",
+              "--rounds", "100", "--label", "${LABEL:-docker}",
+              "--out", "benchmark/results/matrix-${LABEL:-docker}.csv"]
     depends_on: [bob]
     volumes:
       - ./benchmark/results:/app/benchmark/results
