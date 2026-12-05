@@ -2,17 +2,17 @@
 
 > Draft for the final documentation. Code: `src/twoparty/config.py` (one field
 > per building block), `paillier.Ops`, `ec_libsecp.py`, `net.py`.
-> Raw numbers: `benchmark/results/matrix-2026-11-26-localhost.csv` and the
-> session log `docs/sessions/2026-11-26-building-blocks.md`.
+> Raw numbers: `benchmark/results/matrix-local-same-host.csv` and
+> `benchmark/scripts/micro_bench.py`.
 
 ## 1. Methodology
 
-- **Machine:** MacBook Air, Apple M3, 16 GB RAM, macOS. Python 3.13.2,
-  coincurve (libsecp256k1), gmpy2 2.3.2.
+- **Machine:** MacBook Air 2024, Apple M3, 16 GB RAM, macOS. coincurve 21.0.0
+  (libsecp256k1), gmpy2 2.3.2.
 - **Setup:** Alice and Bob run as two separate processes on the same machine
   and talk over a TCP socket on localhost. `python -m twoparty --task matrix
-  --rounds 20` starts its own Bob.
-- **Per row:** 20 signatures of the messages `tx-0` … `tx-19` on secp256k1
+  --rounds 100` starts its own Bob.
+- **Per row:** 100 signatures of the messages `tx-0` … `tx-99` on secp256k1
   with a 2048-bit Paillier key, unless the row says otherwise. One key per size
   is generated once and reused, so the prime search does not distort the
   comparison.
@@ -27,11 +27,13 @@
   signature is also checked once more, outside the timing; a wrong one would
   stop the run.
 - **Reported:** mean, median and 95th percentile of the signing time,
-  signatures per second ($20 / \sum t_i$, sequential), verification time,
+  signatures per second ($100 / \sum t_i$, sequential), verification time,
   messages and bytes per signature.
 - **Caveats:** localhost only (the Wi-Fi numbers are open, see section 5).
-  The machine was not otherwise idle. 20 runs is enough for the large
-  differences here, but too few to resolve differences below a few percent.
+  The machine was not otherwise idle. 100 runs resolves differences down to a
+  few percent; the Docker/Wi-Fi numbers in section 4's latency chart were
+  measured on a different machine (Keanu's), so only the same-host row below
+  is directly comparable to this page.
 
 ## 2. The building blocks and their variants
 
@@ -111,86 +113,89 @@ Mean of 30 runs on the same machine, 2048-bit Paillier key, ms per operation:
 
 | Operation | Python `int` | gmpy2 |
 |---|---|---|
-| Encryption, naive | 187.5 | 8.27 |
-| Encryption, CRT (Alice) | 94.5 (1.98×) | 4.96 (1.67×) |
-| Encryption, precomputed: online | 0.05 | 0.05 |
-| Precomputing one $r^N$ (offline) | 179.5 | 8.25 |
-| Decryption, naive | 180.4 | 8.21 |
-| Decryption, CRT | 47.7 (3.78×) | 2.51 (3.28×) |
-| $c_A^{\,b}$ (Bob, 256-bit exponent) | 23.3 | 1.09 |
-| Homomorphic addition | 0.07 | 0.07 |
+| Encryption, naive | 95.5 | 6.46 |
+| Encryption, CRT (Alice) | 51.1 (1.87×) | 2.85 (2.27×) |
+| Encryption, precomputed: online | 0.026 | 0.028 |
+| Precomputing one $r^N$ (offline) | 97.4 | 4.75 |
+| Decryption, naive | 96.1 | 4.74 |
+| Decryption, CRT | 25.5 (3.76×) | 1.44 (3.30×) |
+| $c_A^{\,b}$ (Bob, 256-bit exponent) | 10.8 | 0.55 |
+| Homomorphic addition | 0.039 | 0.042 |
 
 | Curve and network | Time |
 |---|---|
-| $k \cdot G$, pure Python / libsecp256k1 | 9.07 ms / 0.020 ms |
-| $k \cdot P$, pure Python / libsecp256k1 | 8.90 ms / 0.032 ms |
-| One ciphertext through JSON / binary (encode and decode) | 0.048 ms / 0.005 ms |
-| Round trip of a small message over localhost | 0.059 ms |
+| $k \cdot G$, pure Python / libsecp256k1 | 2.72 ms / 0.013 ms |
+| $k \cdot P$, pure Python / libsecp256k1 | 2.66 ms / 0.068 ms |
+| One ciphertext through JSON / binary (encode and decode) | 0.029 ms / 0.002 ms |
 
 The CRT factors match the theory: 3.8× for decryption (theory about 4×) and
-2.0× for encryption (theory about 2×). Bob's $c_A^{\,b}$ is cheap because $b$
-has only 256 bits instead of 2048.
+about 2× for encryption (theory about 2×). Bob's $c_A^{\,b}$ is cheap because
+$b$ has only 256 bits instead of 2048.
 
 ## 4. Results of the matrix and how to read them
 
 | Variant | Signing, mean | Speed-up | Signatures/s | Verification | Bytes/signature | Offline |
 |---|---|---|---|---|---|---|
-| original | 2262 ms | 1.00× | 0.44 | 17.9 ms | 10'657 | – |
-| libsecp256k1 in the protocol | 2242 ms | 1.01× | 0.45 | 0.07 ms | 10'656 | – |
-| gmpy2 | 124 ms | 18.3× | 8.09 | 16.6 ms | 10'656 | – |
-| CRT decryption | 1727 ms | 1.31× | 0.58 | 16.6 ms | 10'656 | – |
-| CRT encryption (Alice) | 2026 ms | 1.12× | 0.49 | 16.6 ms | 10'655 | – |
-| precomputed $r^N$ | 822 ms | 2.75× | 1.22 | 16.5 ms | 10'656 | 14.6 s |
-| 3072-bit Paillier key | 6862 ms | 0.33× | 0.15 | 16.5 ms | 15'588 | – |
-| binary messages | 2245 ms | 1.01× | 0.45 | 16.6 ms | 4'540 | – |
-| all speed-ups together | 16.1 ms | 140× | 62.1 | 0.05 ms | 4'540 | 0.67 s |
-| MtA reuse | 1557 ms | 1.45× | 0.64 | 16.4 ms | 8'167 | – |
-| batched messages (4) | 2276 ms | 0.99× | 0.44 | 17.6 ms | 10'574 | – |
-| all speed-ups incl. reuse and batched | 15.9 ms | 143× | 63.0 | 0.06 ms | 3'430 | 0.67 s |
+| original | 1221 ms | 1.00× | 0.82 | 9.96 ms | 10'657 | – |
+| libsecp256k1 in the protocol | 1211 ms | 1.01× | 0.83 | 0.11 ms | 10'657 | – |
+| gmpy2 | 70.6 ms | 17.3× | 14.16 | 9.34 ms | 10'658 | – |
+| CRT decryption | 939 ms | 1.30× | 1.07 | 9.35 ms | 10'657 | – |
+| CRT encryption (Alice) | 1044 ms | 1.17× | 0.96 | 9.34 ms | 10'657 | – |
+| precomputed $r^N$ | 462 ms | 2.64× | 2.17 | 9.33 ms | 10'657 | 42.0 s |
+| 3072-bit Paillier key | 3704 ms | 0.33× | 0.27 | 9.36 ms | 15'588 | – |
+| binary messages | 1266 ms | 0.96× | 0.79 | 9.35 ms | 4'540 | – |
+| MtA reuse | 867 ms | 1.41× | 1.15 | 9.34 ms | 8'167 | – |
+| batched messages (4) | 1264 ms | 0.97× | 0.79 | 9.37 ms | 10'575 | – |
+| all speed-ups together (incl. reuse and batched) | 9.07 ms | 135× | 110.2 | 0.03 ms | 3'430 | 1.93 s |
 | two devices over Wi-Fi | **[PLACEHOLDER]** | | | | | |
+
+This run measured the full combined configuration (libsecp256k1 + gmpy2 +
+CRT + precomputed encryption + binary wire + MtA reuse + batched messages) as
+a single row rather than two steps, so the in-between "all speed-ups before
+reuse/batching" row from the first measurement round is not repeated here.
 
 **The operation counts explain the matrix.** One signature has 4 MtAs. Alice
 does 4 encryptions and 4 decryptions, and Bob 4 encryptions and 4
 exponentiations $c_A^{\,b}$. Each party also does 2 curve multiplications,
 $\Gamma_i$ and $R$. With the numbers from section 3:
 
-- **Original:** $4(187.5 + 180.4) + 4(187.5 + 23.3) + 4 \cdot 9 \approx 2350$ ms. Measured: 2262 ms.
-- **CRT decryption** saves $4 \cdot (180.4 - 47.7) = 531$ ms. Predicted 1730 ms, measured 1727 ms.
-- **Precomputed $r^N$** removes 8 encryptions of about 180 ms each. Predicted
-  about 820 ms, measured 822 ms. The offline phase (14.6 s for 80 values per
-  side) is the same work, done earlier.
+- **Original:** $4(95.5 + 96.1) + 4(95.5 + 10.8) + 4 \cdot 2.7 \approx 1203$ ms. Measured: 1221 ms.
+- **CRT decryption** saves $4 \cdot (96.1 - 25.5) = 282$ ms. Predicted 939 ms, measured 939 ms.
+- **Precomputed $r^N$** removes 8 encryptions of about 95 ms each. Predicted
+  about 456 ms, measured 462 ms. The offline phase (42.0 s, pool sized for 100
+  signatures) is the same work, done earlier.
 
 What this means:
 
 1. **Paillier dominates.** In the original protocol, curve arithmetic is
-   about 36 ms of 2262 ms (1.6 %). Messages take less than 1 ms. That is why
+   about 11 ms of 1221 ms (0.9 %). Messages take less than 1 ms. That is why
    libsecp256k1 does not speed up signing (1.01×). It only speeds up
-   verification, from 17.9 ms to 0.07 ms: plain ECDSA verification is pure
+   verification, from 9.96 ms to 0.11 ms: plain ECDSA verification is pure
    curve arithmetic.
-2. **gmpy2 is the largest single factor (18×).** Every Paillier
-   exponentiation gets about 22× faster. The curve, still in pure Python,
-   then becomes a visible part of the remaining 124 ms.
+2. **gmpy2 is the largest single factor (~17×).** Every Paillier
+   exponentiation gets about 18× faster on average. The curve, still in pure
+   Python, then becomes a visible part of the remaining 71 ms.
 3. **Binary messages save bytes, not time, on localhost:** 4540 instead of
    10657 bytes per signature (−57 %), with the same time. On a slow link this
    changes, see the Wi-Fi placeholder.
-4. **3072-bit keys** make Paillier about 3× slower (6862 ms), as expected for
+4. **3072-bit keys** make Paillier about 3× slower (3704 ms), as expected for
    exponentiation (cost grows roughly with the cube of the size:
    $1.5^3 \approx 3.4$). Messages grow by 46 %.
-5. **The speed-ups multiply.** Together they reach 16 ms per signature,
-   62 signatures per second: 140× the original.
+5. **The speed-ups multiply.** Together they reach 9.1 ms per signature,
+   110 signatures per second: 135× the original.
 
 ## 5. Open rows
 
 - **MtA reuse** ($\mathrm{Enc}(d_1)$ once at setup, $\mathrm{Enc}(k_1)$ for two
   MtAs): Alice sends 2 ciphertexts per signature instead of 4 (Enc($k_1$) and
   Enc($\gamma_1$)); Enc($d_1$) travels once with the setup message and Bob keeps
-  it. That removes 2 of Alice's 4 encryptions (≈ 2 × 187 ms with Python `int`)
-  and 2 messages. Measured: 1557 ms instead of 2262 ms (−31 %), 12 messages,
+  it. That removes 2 of Alice's 4 encryptions (≈ 2 × 95 ms with Python `int`)
+  and 2 messages. Measured: 867 ms instead of 1221 ms (−29 %), 12 messages,
   8'167 bytes. Bob still does 4 exponentiations $c_A^{\,b}$ and 4 encryptions of $\beta'$.
 - **Batched messages (14 → 4):** A→B: $\Gamma_1$ and all of Alice's ciphertexts;
   B→A: $\Gamma_2$, all four $c_B$ and $\delta_2$; A→B: $\delta_1$ and $s_1$;
   B→A: $s_2$. Same computation, same signature. On localhost it saves no time
-  (2276 ms), because a message costs well under a millisecond there. It is
+  (1264 ms), because a message costs well under a millisecond there. It is
   expected to matter over a real network, where every message waits one
   network delay: 10 fewer messages save about 5 round trips per signature.
 - **Two devices over Wi-Fi:** **[PLACEHOLDER: setup, round-trip time, signing
@@ -206,25 +211,30 @@ No, for two reasons.
    more than ten years. A rewrite by us would almost certainly be slower and
    less safe (constant time, edge cases).
 2. **The curve is not where the time goes.** With libsecp256k1, all curve
-   operations of one signature take about 0.1 ms. That is less than 1 % of the
-   16 ms in the fastest configuration, and 0.005 % of the original.
+   operations of one signature take well under 0.1 ms. That is a few percent
+   of the 9.1 ms in the fastest configuration, and under 0.1 % of the original.
 
-**Where the remaining 16 ms go** (fastest configuration, from section 3):
+**Where the remaining 9.1 ms go** (fastest configuration, from section 3; this
+configuration also uses MtA reuse, so Alice encrypts only twice, not four
+times):
 
 | Part | Per signature | Share |
 |---|---|---|
-| Alice: 4 CRT decryptions | $4 \times 2.51 \approx 10.0$ ms | ~62 % |
-| Bob: 4 exponentiations $c_A^{\,b}$ | $4 \times 1.09 \approx 4.4$ ms | ~27 % |
-| 8 precomputed encryptions (online) | $8 \times 0.05 \approx 0.4$ ms | ~3 % |
-| 14 messages over localhost | about 0.4–0.8 ms | ~3–5 % |
-| Curve (libsecp256k1), hashing, Python overhead | about 0.3 ms | ~2 % |
-| **Sum** | ≈ 15.5 ms (measured: 16.1 ms) | |
+| Alice: 4 CRT decryptions | $4 \times 1.44 \approx 5.7$ ms | ~63 % |
+| Bob: 4 exponentiations $c_A^{\,b}$ | $4 \times 0.55 \approx 2.2$ ms | ~24 % |
+| 6 precomputed encryptions (online) | $6 \times 0.03 \approx 0.2$ ms | ~2 % |
+| 4 messages over localhost (batched) | about 0.6 ms | ~7 % |
+| Curve (libsecp256k1), hashing, Python overhead | about 0.4 ms | ~4 % |
+| **Sum** | ≈ 9.1 ms (measured: 9.07 ms) | |
 
-A cProfile run of 20 signatures with Alice and Bob in separate processes
-confirms the picture. Apart from the one-time key generation, almost all of
-Alice's time is in `gmpy2.powmod`, the CRT decryptions. Bob spends most of his
-time in `recv`, waiting for Alice, and the rest in `gmpy2.powmod`, his
-$c_A^{\,b}$.
+So Paillier (decryption + Bob's exponentiation + the remaining encryptions)
+still accounts for roughly **90 %** of the signing time, even in the fastest
+configuration — it is just 9 ms instead of 1.2 seconds.
+
+A cProfile run with Alice and Bob in separate processes confirms the
+picture. Apart from the one-time key generation, almost all of Alice's time
+is in `gmpy2.powmod`, the CRT decryptions. Bob spends most of his time in
+`recv`, waiting for Alice, and the rest in `gmpy2.powmod`, his $c_A^{\,b}$.
 
 **What would really help:**
 
