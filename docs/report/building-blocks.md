@@ -29,11 +29,13 @@
 - **Reported:** mean, median and 95th percentile of the signing time,
   signatures per second ($100 / \sum t_i$, sequential), verification time,
   messages and bytes per signature.
-- **Caveats:** localhost only (the Wi-Fi numbers are open, see section 5).
-  The machine was not otherwise idle. 100 runs resolves differences down to a
-  few percent; the Docker/Wi-Fi numbers in section 4's latency chart were
-  measured on a different machine (Keanu's), so only the same-host row below
-  is directly comparable to this page.
+- **Caveats:** this page's matrix (section 4) is localhost only; the
+  Docker/netem sweep and the real Wi-Fi measurement are reported separately
+  in section 5, on different machines, so they are not directly comparable
+  to the speed-up column above. The machine was not otherwise idle. 100 runs
+  resolves differences down to a few percent on localhost; the real Wi-Fi
+  numbers have much higher variance (see section 5) and should be read as
+  one noisy real-world data point, not a precise measurement.
 
 ## 2. The building blocks and their variants
 
@@ -48,7 +50,7 @@
 | Safety experiment (`mask`) | with $\beta'$, without $\beta'$ (see `threat-model.md`) |
 | Use of MtA | `separate`: 4 separate MtAs. `reuse`: $\mathrm{Enc}(d_1)$ once at setup, $\mathrm{Enc}(k_1)$ sent once and used for both MtAs with $k_1$ |
 | Message flow | `sequential`: 14 messages. `batched`: 4 messages per signature |
-| Network | localhost, Docker with added delay, two devices over Wi-Fi. **[PLACEHOLDER: Wi-Fi numbers]** |
+| Network | localhost, Docker with added delay, two devices over Wi-Fi (see section 5) |
 
 ### Paillier, naive
 
@@ -147,7 +149,7 @@ $b$ has only 256 bits instead of 2048.
 | MtA reuse | 867 ms | 1.41× | 1.15 | 9.34 ms | 8'167 | – |
 | batched messages (4) | 1264 ms | 0.97× | 0.79 | 9.37 ms | 10'575 | – |
 | all speed-ups together (incl. reuse and batched) | 9.07 ms | 135× | 110.2 | 0.03 ms | 3'430 | 1.93 s |
-| two devices over Wi-Fi | **[PLACEHOLDER]** | | | | | |
+| two devices over Wi-Fi | see section 5 — different network, not directly comparable to the speed-up column | | | | | |
 
 This run measured the full combined configuration (libsecp256k1 + gmpy2 +
 CRT + precomputed encryption + binary wire + MtA reuse + batched messages) as
@@ -177,7 +179,8 @@ What this means:
    Python, then becomes a visible part of the remaining 71 ms.
 3. **Binary messages save bytes, not time, on localhost:** 4540 instead of
    10657 bytes per signature (−57 %), with the same time. On a slow link this
-   changes, see the Wi-Fi placeholder.
+   changes — on the real Wi-Fi hotspot (section 5), binary cut the time
+   itself by 27 %.
 4. **3072-bit keys** make Paillier about 3× slower (3704 ms), as expected for
    exponentiation (cost grows roughly with the cube of the size:
    $1.5^3 \approx 3.4$). Messages grow by 46 %.
@@ -198,8 +201,25 @@ What this means:
   (1264 ms), because a message costs well under a millisecond there. It is
   expected to matter over a real network, where every message waits one
   network delay: 10 fewer messages save about 5 round trips per signature.
-- **Two devices over Wi-Fi:** **[PLACEHOLDER: setup, round-trip time, signing
-  time with JSON and binary]**
+- **Two devices over Wi-Fi:** two MacBook Airs (Bruno's and Keanu's) paired
+  over the same Wi-Fi hotspot, no artificial delay added, 100 signatures per
+  config (`benchmark/results/matrix-2026-12-03.csv`). The naive/original
+  protocol (JSON wire format) averaged **2207 ms** (median 1939 ms, p95
+  3528 ms — a real network is far jumpier than localhost or the Docker/netem
+  sweep, where p95 stays close to the mean). Switching only the wire format
+  to binary brought this down to **1621 ms** (−27 %): unlike on localhost,
+  where binary saved no time (section 4, point 3), it does save real time
+  once a message actually pays for a round trip over the air, not just
+  bytes. The full "all speed-ups" configuration (same combination as the
+  matrix's fastest row, but over Wi-Fi instead of localhost) averaged
+  **42.3 ms** (p95 170 ms) — this is the "Wi-Fi hotspot" reference point
+  shown on the latency slide, sitting below even the 20 ms simulated Docker
+  delay. No separate round-trip time was measured; the gap between each
+  configuration's Wi-Fi time and its own same-host time (section 4: 1221 ms
+  and 9.07 ms respectively) is in the range you'd expect from several real
+  network round trips per signature (14 messages for the naive protocol, 4
+  for the fastest), but the jitter above is too large to pin down a precise
+  per-message figure from these 100 runs alone.
 
 ## 6. Would rewriting libsecp256k1 make it faster?
 
