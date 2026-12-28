@@ -23,7 +23,8 @@ import time
 from dataclasses import fields, replace
 from pathlib import Path
 
-from . import bench, config, ec_libsecp, ecdsa_baseline, ecdsa_pure, mta, net, paillier, protocol
+from . import (bench, config, ec_libsecp, ecdsa_baseline, ecdsa_pure, mta, net, paillier,
+               protocol, wallet)
 from .config import Config
 from .ec import CURVES
 
@@ -126,8 +127,10 @@ class _Recorder:
         with self.lock:
             spent = (now - self.last.get(party, self.t0)) * 1000
             self.last[party] = now
-            self.events.append({"t": now, "party": party, "kind": kind,
-                                "spent_ms": round(spent, 3), **data})
+            event = {"t": now, "party": party, "kind": kind,
+                     "spent_ms": round(spent, 3), **data}
+            self.events.append(event)
+        return event
 
     def hook(self, party: str):
         def show(step, values):
@@ -144,11 +147,14 @@ class _RecChannel:
         self.mark_recv = mark_recv  # remote study: lets merge() put both sides in order
 
     def send(self, obj):
+        # Recorded before sending: once the message is out, the other side may
+        # answer before this thread records anything, and the events are put
+        # in order by their time. The byte count is filled in afterwards.
+        event = self.rec.add(self.party, "message", to="bob" if self.party == "alice" else "alice",
+                             keys=list(obj), bytes=None, values=_jsonable(obj), rows=self.rows)
         before = self.ch.sent_bytes
         self.ch.send(obj)
-        self.rec.add(self.party, "message", to="bob" if self.party == "alice" else "alice",
-                     keys=list(obj), bytes=self.ch.sent_bytes - before,
-                     values=_jsonable(obj), rows=self.rows)
+        event["bytes"] = self.ch.sent_bytes - before
 
     def recv(self):
         obj = self.ch.recv()
@@ -172,37 +178,69 @@ def paillier_key(bits: int) -> paillier.Key:
         return _KEYS[bits]
 
 
-def _bob_side(raw: net.Channel, cfg: Config, pcurve, msg: bytes, rec: _Recorder,
-              mark_recv: bool = False) -> tuple[tuple[int, int], int]:
-    """Bob's part of one recorded signature. Returns (signature, d2)."""
+TX_STEP = "transaction: the joint wallet is Q, the message to sign is this transaction text"
+
+
+def tx_builder(curve, tx: dict | None):
+    """The message as a function of the joint public key Q, or None.
+
+    tx = {"to": ..., "amount": ...}: a transaction from the joint wallet
+    (wallet.py). Q only exists after the setup, so both sides build the text
+    from their own Q; the same Q gives the same text. Empty "to": Carol.
+    """
+    if tx is None:
+        return None
+    to = (tx.get("to") or "").strip() or wallet.example_address(curve)
+    amount = tx.get("amount") or "0.05"
+    wallet.parse_amount(amount)     # a bad amount fails before anything runs
+    return lambda Q: wallet.message(curve, Q, to, amount)
+
+
+def _message(msg, Q, party: str, rec: _Recorder, curve) -> bytes:
+    """msg as bytes; a callable (a transaction) is built from Q and recorded as a step."""
+    if not callable(msg):
+        return msg
+    text = msg(Q)
+    rec.hook(party)(TX_STEP, {"wallet": wallet.wallet_id(curve, Q), "transaction": text})
+    return text.encode()
+
+
+def _bob_side(raw: net.Channel, cfg: Config, pcurve, msg, rec: _Recorder,
+              mark_recv: bool = False) -> tuple[tuple[int, int], int, bytes]:
+    """Bob's part of one recorded signature. Returns (signature, d2, message).
+
+    msg: bytes, or a function of Q that gives the transaction text (tx_builder).
+    """
     ch = _RecChannel(raw, "bob", rec, ["wire", "flow"], mark_recv)
     reuse, batched = cfg.mta == "reuse", cfg.flow == "batched"
     c_d1 = None
     if reuse:
-        N, d2, _, c_d1 = protocol.setup_bob(ch, pcurve, show=rec.hook("bob"), reuse=True)
+        N, d2, Q, c_d1 = protocol.setup_bob(ch, pcurve, show=rec.hook("bob"), reuse=True)
     else:
-        N, d2, _ = protocol.setup_bob(ch, pcurve, show=rec.hook("bob"))
+        N, d2, Q = protocol.setup_bob(ch, pcurve, show=rec.hook("bob"))
+    msg = _message(msg, Q, "bob", rec, pcurve)
     ops = paillier.ops_for(cfg, N)
     if cfg.paillier_enc == "precomputed":
         ops.precompute(4)
     sig = protocol.sign_bob(ch, pcurve, N, d2, msg, show=rec.hook("bob"), mask=cfg.mask,
                             ops=ops, reuse=reuse, batched=batched, c_d1=c_d1)
-    return sig, d2
+    return sig, d2, msg
 
 
-def _alice_side(raw: net.Channel, cfg: Config, pcurve, key, msg: bytes, rec: _Recorder,
+def _alice_side(raw: net.Channel, cfg: Config, pcurve, key, msg, rec: _Recorder,
                 mark_recv: bool = False):
-    """Alice's part. Returns (signature, public key Q, milliseconds)."""
+    """Alice's part. Returns (signature, public key Q, milliseconds, message)."""
     ch = _RecChannel(raw, "alice", rec, ["wire", "flow"], mark_recv)
     reuse, batched = cfg.mta == "reuse", cfg.flow == "batched"
     t_start = time.perf_counter()
     key, d1, Q = protocol.setup_alice(ch, pcurve, key=key, show=rec.hook("alice"), reuse=reuse)
+    msg = _message(msg, Q, "alice", rec, pcurve)
     ops = paillier.ops_for(cfg, key.N, key)
     if cfg.paillier_enc == "precomputed":
         ops.precompute(4)
     sig = protocol.sign_alice(ch, pcurve, key, d1, msg, show=rec.hook("alice"), ops=ops,
                               reuse=reuse, batched=batched)
-    return sig, Q, (time.perf_counter() - t_start) * 1000
+    return sig, Q, (time.perf_counter() - t_start) * 1000, msg
 
 
 def merge(alice: list[dict], bob: list[dict]) -> list[dict]:
@@ -252,21 +290,27 @@ def serve_study(raw: net.Channel, hello: dict) -> dict:
     pcurve = ec_libsecp.resolve(curve, cfg.curve)
     raw.set_format(cfg.wire)
     rec = _Recorder()
-    sig, d2 = _bob_side(raw, cfg, pcurve, hello["message"].encode(), rec, mark_recv=True)
+    msg = tx_builder(curve, hello.get("transaction")) or hello["message"].encode()
+    sig, d2, msg = _bob_side(raw, cfg, pcurve, msg, rec, mark_recv=True)
     for e in rec.events:
         e["t"] = round((e["t"] - rec.t0) * 1000, 3)
     # d2 only goes back in the experiment, to prove that Alice really stole it.
     raw.send({"events": rec.events, "d2": None if cfg.mask else str(d2)})
-    return {"label": cfg.label(), "curve": hello["curve"], "message": hello["message"],
+    return {"label": cfg.label(), "curve": hello["curve"], "message": msg.decode(),
             "signature": _jsonable(sig),
             "steps": [{"step": e.get("step") or f"sends {', '.join(e['keys'])} to Alice",
                        "spent_ms": e["spent_ms"]}
                       for e in rec.events if e["kind"] in ("step", "message")]}
 
 
-def study(cfg: Config, curve_name: str = "toy", message: str = "Alice and Bob send 1 coin to Carol",
-          peer: tuple[str, int] | None = None, partner: str = "") -> dict:
+def study(cfg: Config, curve_name: str = "toy", message: str | None = None,
+          peer: tuple[str, int] | None = None, partner: str = "",
+          transaction: dict | None = None) -> dict:
     """One real signature, every step of both parties recorded.
+
+    What is signed: transaction = {"to": ..., "amount": ...} gives a
+    transaction from the joint wallet (wallet.py), built after the setup from
+    Q. message signs free text instead. Neither: 0.05 BTC to Carol.
 
     Without peer both parties run in this process. With peer, Bob is the
     partner's laptop (pairing.py): it signs as Bob and sends its events back.
@@ -274,7 +318,10 @@ def study(cfg: Config, curve_name: str = "toy", message: str = "Alice and Bob se
     curve = CURVES[curve_name]
     cfg.check_curve(curve_name)
     pcurve = ec_libsecp.resolve(curve, cfg.curve)
-    msg = message.encode()
+    if message is None and transaction is None:
+        transaction = {}
+    build = tx_builder(curve, transaction)
+    msg = build or message.encode()
     key = paillier_key(bench.paillier_bits(curve, cfg))
     rec = _Recorder()
     out: dict = {}
@@ -286,7 +333,7 @@ def study(cfg: Config, curve_name: str = "toy", message: str = "Alice and Bob se
             raw_b = net.accept(srv)
             raw_b.set_format(cfg.wire)
             try:
-                out["bob"], out["d2"] = _bob_side(raw_b, cfg, pcurve, msg, rec)
+                out["bob"], out["d2"], _ = _bob_side(raw_b, cfg, pcurve, msg, rec)
             except BaseException as exc:  # reported on Alice's side
                 out["error"] = exc
             finally:
@@ -297,7 +344,7 @@ def study(cfg: Config, curve_name: str = "toy", message: str = "Alice and Bob se
         raw = net.connect("127.0.0.1", port)
         raw.set_format(cfg.wire)
         try:
-            sig, Q, total_ms = _alice_side(raw, cfg, pcurve, key, msg, rec)
+            sig, Q, total_ms, msg = _alice_side(raw, cfg, pcurve, key, msg, rec)
         finally:
             raw.close()
             t.join(timeout=60)
@@ -309,9 +356,9 @@ def study(cfg: Config, curve_name: str = "toy", message: str = "Alice and Bob se
         raw = net.connect(*peer)
         try:
             raw.send({"task": "study", "curve": curve_name, "config": cfg.to_dict(),
-                      "message": message})
+                      "message": message, "transaction": transaction})
             raw.set_format(cfg.wire)
-            sig, Q, total_ms = _alice_side(raw, cfg, pcurve, key, msg, rec, mark_recv=True)
+            sig, Q, total_ms, msg = _alice_side(raw, cfg, pcurve, key, msg, rec, mark_recv=True)
             report = raw.recv()
         finally:
             raw.close()
@@ -349,15 +396,20 @@ def study(cfg: Config, curve_name: str = "toy", message: str = "Alice and Bob se
                 view.update(e["values"])
         if "alpha[k1*d2]" in view and "k1" in view:
             stolen = mta.recover_b(int(view["alpha[k1*d2]"]), int(view["k1"]), curve.n)
-    sign_msgs = [e for e in events if e["kind"] == "message"]
+    sent = [e for e in events if e["kind"] == "message"]
+    setup_msgs = [e for e in sent if "Q" in e["keys"]]   # N, Q1 and Q2 (more if setup restarts)
+    text = msg.decode()
+    tx = wallet.decode(text)
     return {
         "config": cfg.to_dict(), "label": cfg.label(), "curve": curve_name,
-        "curve_bits": curve.n.bit_length(), "message": message,
+        "curve_bits": curve.n.bit_length(), "message": text, "transaction": tx,
+        "wallet": wallet.wallet_id(curve, Q),
         "bob": f"{partner} ({peer[0]})" if peer else "this laptop",
         "signature": _jsonable(sig), "public_key": _jsonable(Q), "valid": valid,
-        "total_ms": round(total_ms, 3), "messages": len(sign_msgs),
-        "signing_messages": len(sign_msgs) - 2,   # 2 belong to the setup
-        "bytes": sum(e["bytes"] for e in sign_msgs),
+        "total_ms": round(total_ms, 3), "messages": len(sent),
+        "setup_messages": len(setup_msgs),
+        "signing_messages": len(sent) - len(setup_msgs),
+        "bytes": sum(e["bytes"] for e in sent),
         "stolen_d2": None if stolen is None else str(stolen),
         "stolen_ok": None if stolen is None else stolen == out.get("d2"),
         "events": events,

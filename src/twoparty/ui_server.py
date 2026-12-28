@@ -5,7 +5,8 @@
 API (JSON):
     GET  /api/rows                 building blocks and their variants (config.ROWS)
     POST /api/study                one recorded signature
-                                   {config, curve, message} -> trace
+                                   {config, curve, transaction: {to, amount}} -> trace
+                                   (or {..., message} to sign free text)
     POST /api/auto                 start a benchmark
                                    {config, curve, rounds, kind, peer} -> {job}
     GET  /api/events/<job>         Server-Sent Events: start, running, row, done, error
@@ -112,9 +113,11 @@ class Handler(BaseHTTPRequestHandler):
             cfg = lab.make_config(body.get("config"), curve)
             peer, partner = pairing.PAIRING.bob()
             if path == "/api/study":
-                return self._json(lab.study(cfg, curve, body.get("message") or
-                                            "Alice and Bob send 1 coin to Carol",
-                                            peer=peer, partner=partner))
+                # A transaction from the joint wallet {to, amount}; free text only if
+                # the request has a message and no transaction.
+                return self._json(lab.study(cfg, curve, body.get("message") or None,
+                                            peer=peer, partner=partner,
+                                            transaction=body.get("transaction")))
             if path == "/api/auto":
                 rounds = max(1, min(int(body.get("rounds", 10)), 1000))
                 configs = lab.configs_for(body.get("kind", "current"), cfg, curve)

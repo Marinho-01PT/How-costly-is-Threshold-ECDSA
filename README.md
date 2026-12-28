@@ -6,6 +6,21 @@ the key costs compared to normal single-device signing.
 
 HSG Bachelor project, supervised by Prof. Katerina Mitrokotsa and Nan Cheng.
 
+**Use case: custody of digital assets.** Alice and Bob jointly own one wallet.
+Its public key is Q = Q1 + Q2. The private key d = d1 + d2 never exists in one
+place. Every transaction from the wallet needs a signature, and only both
+together can make one. In the terminal demo and in the lab's study mode the
+signed message is such a transaction:
+
+```
+{"from":"w7487...3ad9","to":"w9111...a727","amount":"0.05 BTC"}
+```
+
+`from` is the wallet id of Q, a hash of the joint public key (`wallet.py`).
+It is not a Bitcoin address, and nothing is sent to any network. The text is
+hashed to e = SHA-256(text) mod n like any message; the protocol does not
+change. The result is a normal ECDSA signature under Q.
+
 ## Status
 
 | Part | State |
@@ -13,7 +28,7 @@ HSG Bachelor project, supervised by Prof. Katerina Mitrokotsa and Nan Cheng.
 | Single-device ECDSA baseline | done, tested against libsecp256k1 |
 | Additive secret sharing | done |
 | Channel between the parties, echo benchmark | done |
-| Docker setup with optional network delay | written, to be tried on a machine with Docker |
+| Docker setup with network delay (`tc netem` on Bob's container) | done, matrix measured with 20, 50 and 100 ms (`matrix-docker-*.csv`, see `benchmark/results/LATENCY-CURVE-NOTES.md`) |
 | Pure-Python ECDSA, any curve (`ec.py`, `ecdsa_pure.py`) | done, checked against libsecp256k1 |
 | Trace recorder and protocol visualizer (`trace.py`, `web/`) | done (stage 1) |
 | Paillier encryption (`paillier.py`) | done |
@@ -23,11 +38,47 @@ HSG Bachelor project, supervised by Prof. Katerina Mitrokotsa and Nan Cheng.
 | Benchmark of two-party signing | `--task sign` with any combination of building blocks, `--task matrix` for all of them |
 | Building blocks: libsecp256k1 in the protocol, gmpy2, Paillier CRT decryption and encryption, precomputed r^N, 3072-bit key, binary messages (`config.py`) | done, every variant tested to give a valid signature |
 | Building blocks: MtA reuse, batched messages | done |
-| Two laptops on the same Wi-Fi: pairing code, in the terminal demo and in the web lab | done, tested on one machine so far |
+| Two laptops on the same Wi-Fi: pairing code, in the terminal demo and in the web lab | done |
+| Benchmark between two laptops over a phone hotspot | done, matrix with 100 signatures per row on 03.12. (`matrix-2026-12-03.csv`) |
+| Same-host matrix and micro-benchmark per operation | done, 05.12. (`matrix-local-same-host.csv`, `benchmark/scripts/micro_bench.py`) |
 | Interface with one row per building block, study and benchmark mode (`python -m twoparty ui`) | done |
 | Pairing in the web lab: one laptop is Bob, the other joins with the 4-digit code | done |
 | Terminal demo: Alice, Bob and an observer, study mode, event log (`demo.py`) | done |
-| Demo UI for MtA and two-party signing, experiment in the visualizer | open |
+| Demo UI for MtA and two-party signing, with the experiment | done in the lab's study mode (`python -m twoparty ui`): every MtA step with its values, the experiment is the row "Safety experiment". The visualizer (`web/`) stays at single-device ECDSA and points to the lab |
+| Use case: joint wallet, the signed message is a transaction (`wallet.py`) | done, in the terminal demo and the lab's study mode |
+| Diagrams: architecture, signing flows, MtA, benchmark run (`docs/diagrams/`) | done, generated from the code by `scripts/diagrams.sh`, checked by `tests/test_diagrams.py` |
+
+## Architecture
+
+![Components of src/twoparty](docs/diagrams/architecture.svg)
+
+Arrows are imports between the components, read from the code. The protocol
+layer (`protocol.py`, `mta.py`) only needs the cryptography layer and a channel
+object with `send` and `recv`, so the same code runs in the benchmark, the
+terminal demo and the lab. Alice and Bob are always two parties that talk over
+TCP (`net.py`), also on one machine.
+
+One signature with the default flow, 2 setup messages and 14 per signature:
+
+![Two-party signing, default flow](docs/diagrams/signing-sequential.svg)
+
+The same signature with `flow=batched`, 4 messages:
+
+![Two-party signing, batched flow](docs/diagrams/signing-batched.svg)
+
+The MtA sub-protocol, used four times per signature:
+
+![MtA](docs/diagrams/mta.svg)
+
+How a benchmark run works (command line and the lab's benchmark mode):
+
+![Benchmark run](docs/diagrams/benchmark.svg)
+
+All diagrams live in `docs/diagrams/` as source (`.dot`, or SVG written by
+`scripts/diagrams.py`) and as SVG and PDF for the report. After changing the
+protocol or a diagram, run `scripts/diagrams.sh` (needs Graphviz and
+rsvg-convert). `tests/test_diagrams.py` runs real signatures and fails if the
+drawn messages differ from what the code sends, or if a new module is missing.
 
 ## Setup
 
@@ -65,6 +116,31 @@ The matrix runs the original, every variant on its own, and all speed-ups
 together, and writes one CSV row each to `benchmark/results/`: signing time
 (mean, median, p95), signatures per second, verification time, messages and
 bytes per signature, and setup and offline time apart.
+
+## How to reproduce the benchmarks
+
+Every run writes one CSV row per configuration to `benchmark/results/`, with
+signing time (mean, median, p95), signatures per second, verification time,
+messages and bytes per signature, and setup, keygen and offline time apart.
+For speed-ups install gmpy2 first: `pip install -e ".[fast]"`.
+
+| Result file | What | How |
+|---|---|---|
+| `matrix-local-same-host.csv` | the reference: Alice and Bob as two processes on one MacBook Air (M3), 100 signatures per row, 05.12. | `python -m twoparty --task matrix --rounds 100 --label local-same-host --out benchmark/results/matrix-local-same-host.csv` |
+| `matrix-2026-12-03.csv` | two MacBooks over a phone hotspot, 100 per row | laptop 1: `python -m twoparty --role bob --lan`; laptop 2: `python -m twoparty --task matrix --lan --code <code> --rounds 100 --label wifi` |
+| `matrix-docker-20ms.csv`, `-50ms`, `-100ms` | Alice and Bob in two Docker containers, delay added on Bob's interface | see `docker-compose.yml` and `LATENCY-CURVE-NOTES.md` (build once, never `--build` again between stages, or the delay is lost) |
+| `latency-curve-summary.csv` | original vs. all speed-ups per network, collected from the files above | by hand from the matrix files, see `LATENCY-CURVE-NOTES.md` |
+| `matrix-2026-11-26-localhost.csv`, `...-protocol-rows.csv` | first round on another MacBook, 20 per row | `python -m twoparty --task matrix --rounds 20 --label macbook-localhost` |
+| micro-benchmark (printed, not saved) | cost of each single operation: Enc, Dec, c_A^b, k*G, JSON vs. binary | `.venv/bin/python benchmark/scripts/micro_bench.py` |
+
+The machine matters: compare rows only within one file, or files from the
+same machine. The 26.11. files and the 05.12. same-host file come from two
+different MacBooks (2262 ms vs. 1221 ms for the original protocol).
+
+The write-up of the measurements is in
+[docs/report/building-blocks.md](docs/report/building-blocks.md), the threat
+model in [docs/report/threat-model.md](docs/report/threat-model.md), and a
+plain-language summary in [docs/approach.md](docs/approach.md).
 
 ## Two laptops on the same Wi-Fi
 
@@ -114,8 +190,10 @@ python -m twoparty ui --port 9000 --no-browser
 One table row per building block (taken from `config.ROWS`, so new rows show
 up by themselves; planned variants are listed but cannot be chosen).
 
-- **Study mode** runs one real signature (Alice and Bob over a local socket)
-  and lists every step and every message: who computes, which building blocks
+- **Study mode** signs one transaction from the joint wallet (amount and
+  recipient on the page; empty recipient = Carol's example wallet). It runs
+  one real signature (Alice and Bob over a local socket) and lists every step
+  and every message: who computes, which building blocks
   are at work (their rows are highlighted), the time spent and all values.
   Back/Next or the arrow keys. The toy curve keeps the numbers small; the
   experiment without β′ shows Alice recovering Bob's key share.
@@ -142,8 +220,10 @@ python -m twoparty --role bob   --listen 127.0.0.1:5050        # terminal 1
 python -m twoparty --role alice --peer   127.0.0.1:5050 --label local   # terminal 2
 ```
 
-**Docker**
+**Docker** (Alice runs the matrix, 100 signatures per row, into
+`benchmark/results/matrix-$LABEL.csv`; inside the containers port 5000 is fine)
 ```bash
+docker compose build                     # once; later runs without --build
 docker compose up -d bob
 docker compose run --rm alice
 ```
@@ -152,9 +232,11 @@ docker compose run --rm alice
 ```bash
 docker compose up -d bob
 docker compose exec bob tc qdisc replace dev eth0 root netem delay 50ms
-docker compose run --rm alice            # label it, e.g. add: --label docker-50ms
+LABEL=docker-50ms docker compose run --rm alice
 docker compose exec bob tc qdisc del dev eth0 root
 ```
+The delay sits on Bob's outgoing interface, so it applies to Bob's messages
+(and his TCP acknowledgements), not to Alice's.
 
 **Two devices** (same network, port 5050 open)
 ```bash
@@ -188,7 +270,14 @@ print every value they compute, the observer only what goes over the wire.
 Modes: `study` (small numbers, every formula filled in, to calculate along),
 `toy` (as advised) and `secp256k1`. Pace: Enter in all terminals, Enter only in
 the observer, or run through. `--events FILE` writes all three views as JSON
-lines, the base for a UI later.
+lines.
+
+After the setup both print the joint wallet id. Alice then asks for an amount
+and a recipient (Enter: Carol's example wallet), Bob sees the transaction,
+checks that it spends from their joint wallet and approves it, and only then
+do they sign. `--amount 0.05 --to <wallet id>` on Alice's side skips the
+questions; `--message TEXT` signs free text instead. The approval adds 2
+messages that are not part of the protocol (the benchmark has none).
 
 Results are printed as one JSON line. With `--out benchmark/results/results.csv`
 they are also appended to a CSV file. Always set `--label` so runs can be told apart,
@@ -221,9 +310,10 @@ How the numbers get to the page:
   recomputes with `web/js/steps.js`, a BigInt copy of the same step registry,
   and says so. `tests/js/vectors.test.mjs` checks that copy against Python
   step by step on 39 cases (both curves, including error cases).
-- MtA and two-party signing are listed as planned steps. To add one, give it a
-  compute function in `STEPS` (`trace.py`) and in `COMPUTE` (`web/js/steps.js`)
-  under the same id, then regenerate the JSON.
+- MtA and two-party signing are not animated here; their steps point to the
+  building-block lab, which shows them with real numbers. To add one, give it
+  a compute function in `STEPS` (`trace.py`) and in `COMPUTE`
+  (`web/js/steps.js`) under the same id, then regenerate the JSON.
 
 **Toy curve.** y² = x³ + 7 over p = 349 (same equation as secp256k1). The group
 has n = 313 points, a prime, so every point except infinity generates it.
@@ -245,19 +335,30 @@ src/twoparty/
   curve.py           secp256k1 helpers (libsecp256k1 via coincurve)
   ecdsa_baseline.py  single-device ECDSA with the formulas from our slides
   ec.py              pure-Python curve arithmetic, secp256k1 and the toy curve
+  ec_libsecp.py      secp256k1 from libsecp256k1 behind the interface of ec.py
   ecdsa_pure.py      pure-Python ECDSA that exposes every intermediate value
   trace.py           step registry and trace recorder (JSON for the web page)
   sharing.py         additive secret sharing
-  net.py             message channel (JSON, length-prefixed), counts messages and bytes
-  paillier.py        Paillier encryption (compute on encrypted numbers)
+  net.py             message channel (JSON or binary, length-prefixed), counts messages and bytes
+  lan.py             find the other laptop on the same Wi-Fi with a 4-digit code
+  paillier.py        Paillier encryption and its variants (Ops: CRT, precomputed, gmpy2)
   mta.py             multiplicative-to-additive conversion with Paillier
-  protocol.py        two-party signing: setup, sign_alice, sign_bob
+  protocol.py        two-party signing: setup, sign_alice, sign_bob (sequential or batched)
+  config.py          the building blocks and their variants
+  wallet.py          use case: joint wallet id and the transaction text that is signed
   bench.py           timing helpers, echo, baseline and two-party signing benchmarks
   demo.py            Alice, Bob and a network observer in separate terminals, step by step
+  lab.py             the lab's study mode and benchmark jobs
+  ui_server.py       web server of the lab (python -m twoparty ui)
+  pairing.py         the lab on two laptops
 tests/               pytest; tests/js: JavaScript check against tests/vectors.json
-scripts/             find_toy_curve.py, uml.py
+scripts/             find_toy_curve.py, uml.py, diagrams.py and diagrams.sh
 web/                 protocol visualizer (index.html, css/, js/, data/)
-benchmark/results/   measurement output
+web/lab/             building-block lab (page for ui_server.py)
+benchmark/results/   measurement output (CSV) and notes
+benchmark/scripts/   micro_bench.py, cost per operation
+docs/diagrams/       architecture, signing flows, MtA, benchmark run (source, SVG, PDF)
+docs/report/         drafts for the written report
 docs/sessions/       one log per programming session: what we did, what broke, why these tests
 docs/uml/            UML before/after each session (python scripts/uml.py --before <ref>)
 docs/img/            screenshots

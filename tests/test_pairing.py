@@ -82,3 +82,13 @@ def test_merge_waits_for_messages():
     order = [(e["party"], e["kind"]) for e in out]
     assert order == [("alice", "step"), ("alice", "message"), ("bob", "step"),
                      ("bob", "message"), ("alice", "step")]
+
+
+def test_transaction_with_partner(pair):
+    bob, alice = pair
+    peer, partner = alice.bob()
+    t = lab.study(Config(), "toy", peer=peer, partner=partner,
+                  transaction={"to": "wcarol", "amount": "0.05"})
+    assert t["valid"] and t["transaction"]["from"] == t["wallet"]
+    # Bob built the same transaction text from his own Q
+    assert bob.status()["last_study"]["message"] == t["message"]

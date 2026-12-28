@@ -1,0 +1,314 @@
+% Bachelor Project HS26 — How Costly Is Threshold ECDSA?
+% Layout follows the HS25 reference report: two columns, header with short
+% title and authors, footer with date, course and page number.
+% OUTLINE STAGE: grey italic paragraphs (\plan{...}) say what goes where.
+% Delete them as the text is written.
+
+\documentclass[11pt,a4paper,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage[a4paper,margin=2cm,columnsep=0.8cm,headheight=14pt]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{csquotes}
+\usepackage[style=numeric,sorting=nyt,backend=bibtex,maxbibnames=4]{biblatex}
+\usepackage[hidelinks]{hyperref}
+
+\addbibresource{references.bib}
+
+% ---------- outline helper (remove when done) ----------
+\newcommand{\plan}[1]{\par\noindent{\color{gray}\itshape\small #1}\par}
+
+% ---------- metadata ----------
+\newcommand{\shorttitle}{How Costly Is Threshold ECDSA?}
+\newcommand{\shortauthors}{K. Belo da Silva \& B. Marinho}
+\newcommand{\submissiondate}{15 January 2027}
+
+% ---------- header / footer as in the HS25 report ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\shorttitle}
+\fancyhead[R]{\small\shortauthors}
+\fancyfoot[L]{\small\submissiondate}
+\fancyfoot[C]{\small Bachelor Project, HS26}
+\fancyfoot[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{} % title page uses the same header/footer
+
+\title{\textbf{How Costly Is Threshold ECDSA?}\\[2pt]
+  \large Implementing and Benchmarking a Two-Party Signing Protocol}
+\author{
+  Keanu Belo da Silva\\ {\small keanu.belodasilva@student.unisg.ch}
+  \and
+  Bruno Marinho\\ {\small bruno.marinho@student.unisg.ch}
+}
+\date{}
+
+\begin{document}
+
+\twocolumn[
+  \begin{@twocolumnfalse}
+    \maketitle
+    \vspace{-1.5em}
+    \begin{center}
+      \small Supervisors: Prof.\ Dr.\ Katerina Mitrokotsa, Nan Cheng\\
+      School of Computer Science, University of St.\,Gallen
+    \end{center}
+    \vspace{1em}
+  \end{@twocolumnfalse}
+]
+
+\begin{abstract}
+\plan{4--5 sentences, written last. Problem (key split across two devices,
+ECDSA multiplies two secrets) $\rightarrow$ what we built (two-party ECDSA
+after GG18 with Paillier-based MtA, semi-honest) $\rightarrow$ headline
+numbers (baseline $\approx$2.3\,s/signature, best configuration X\,ms,
+messages, bytes) $\rightarrow$ security finding (without the bound on
+$\beta'$ the other party's key share leaks).}
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+\plan{$\approx$0.75 page. Source: approach.md (\enquote{The problem}).}
+\plan{
+-- Custody scenario: Alice and Bob jointly own a wallet; every transaction
+needs both. One hacked device is not enough to steal funds.\\
+-- Why ECDSA is harder than Schnorr: $s = k^{-1}(z + r\,d)$ contains an
+inverse and a product of two secrets; additive shares do not survive it.\\
+-- MtA as the standard fix, and its price: Paillier, extra rounds, range
+proofs.\\
+-- Research question: \emph{How much does the two-party split cost in time,
+messages and bytes, and which building blocks reduce that cost?}\\
+-- Contributions (bullet list) and outline of the report.}
+
+% =====================================================================
+\section{Background}
+\plan{$\approx$1 page. Sources: approach.md, Protokoll-Vorgaben, lecture
+slides of the supervisors.}
+
+\subsection{ECDSA}
+\plan{Key generation, signing, verification on secp256k1; which values are
+secret ($d$, $k$).}
+
+\subsection{Additive Secret Sharing}
+\plan{$d = d_1 + d_2 \bmod n$; why linear operations are free and products
+are not.}
+
+\subsection{Paillier Encryption}
+\plan{Additive homomorphism: $\mathrm{Enc}(a)\cdot\mathrm{Enc}(b) =
+\mathrm{Enc}(a+b)$, $\mathrm{Enc}(a)^c = \mathrm{Enc}(a c)$. Key size
+(2048/3072 bit).}
+
+\subsection{Multiplicative-to-Additive Conversion (MtA)}
+\plan{Alice holds $a$, Bob holds $b$; afterwards $\alpha + \beta = a b
+\bmod n$. Role of the mask $\beta'$ and of range proofs in GG18
+\cite{gg18}.}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../docs/diagrams/mta.pdf}
+  \caption{The MtA sub-protocol as implemented in \texttt{mta.py}.}\label{fig:mta}
+\end{figure}
+
+% =====================================================================
+\section{Protocol}
+\plan{$\approx$1 page incl.\ one figure. Sources: docs/uml/, session log
+23.10., Protokoll-Vorgaben.}
+\plan{
+-- Two-party variant of GG18 \cite{gg18}; contrast with Lindell
+\cite{lindell17}.\\
+-- Our three design decisions: only Alice has a Paillier key; no trusted
+dealer; both parties send $s_i$.\\
+-- Message flow figure (14 messages; batched variant 4).\\
+-- Threat model in one sentence, pointer to Section~\ref{sec:security}.}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../docs/diagrams/signing-sequential.pdf}
+  \caption{Setup and the default message flow of one two-party signature
+    (generated from \texttt{protocol.py}).}\label{fig:flow}
+\end{figure}
+
+% =====================================================================
+\section{Implementation}
+\plan{$\approx$1 page. Sources: README (Layout, Status), git history.}
+
+\subsection{Architecture}
+\plan{Python package \texttt{twoparty}: \texttt{ec.py}, \texttt{paillier.py},
+\texttt{mta.py}, \texttt{protocol.py}, channel, \texttt{config.py}; tests
+check every signature against libsecp256k1.}
+
+\subsection{Swappable Building Blocks}\label{sec:blocks}
+\plan{Story: after the first working version (23.10., $\approx$2.3\,s per
+signature) we profiled where the time goes (Paillier exponentiations
+modulo $N^2$ dominate, Section~\ref{sec:eval}) and listed for each step
+the standard optimisations described in the literature and used by
+existing libraries. We wrote them down as building blocks in our protocol
+sheet for the supervisor meeting (30.10.), implemented each as a switch
+in \texttt{config.py} and measured it in isolation (26.11.). Every
+variant is tested to give a valid signature. Table~\ref{tab:blocks} is
+the backbone; the text explains the expected speed-up per block (from
+\texttt{building-blocks.md} \S2) and compares it with the measurement.}
+
+\begin{table*}[t]
+  \centering\small
+  \caption{Building blocks, the idea behind each variant and where it comes from.}
+  \label{tab:blocks}
+  \begin{tabularx}{\textwidth}{@{}l X l@{}}
+    \toprule
+    Building block & Idea & Source \\
+    \midrule
+    Paillier decryption, CRT &
+      Decrypt modulo $p^2$ and $q^2$ with exponents $p-1$, $q-1$ and
+      combine; half modulus, half exponent $\Rightarrow$ $\approx$4$\times$ in theory &
+      \cite{paillier99,crtpaillier25} \\
+    Paillier encryption, CRT (Alice only) &
+      The key owner knows $p,q$ and computes $r^N \bmod N^2$ modulo $p^2$
+      and $q^2$; only the modulus halves $\Rightarrow$ $\approx$2$\times$ &
+      \cite{fastpaillier} \\
+    Precomputed $r^N$ &
+      $r^N$ does not depend on the message; compute a pool offline, online
+      encryption is a multiplication (on-line/off-line principle) &
+      \cite{egm96,kmeans14} \\
+    gmpy2 &
+      Same formulas, modular exponentiation in GMP instead of Python's
+      big integers &
+      \cite{gmp,phe} \\
+    libsecp256k1 in the protocol &
+      Curve operations in the optimised C library used by Bitcoin Core,
+      via coincurve &
+      \cite{libsecp,coincurve} \\
+    Binary messages &
+      Numbers as raw bytes instead of decimal JSON text; a 4096-bit
+      ciphertext is 512 bytes instead of $\approx$1230 &
+      \cite{rfc8259} \\
+    MtA reuse &
+      Send $\mathrm{Enc}(d_1)$ once at key setup and keep it, as in
+      Lindell's two-party protocol; reuse $\mathrm{Enc}(k_1)$ for both MtAs
+      with $k_1$ &
+      \cite{lindell17,gg18} \\
+    Batched messages (14 $\rightarrow$ 4) &
+      Send all values that are ready at the same time in one message;
+      fewer rounds matter over a real network &
+      \cite{gg18,cggmp} \\
+    3072-bit Paillier key &
+      Security level comparable to the 128-bit level of secp256k1; shows
+      the cost of a larger key &
+      \cite{nist80057} \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+\subsection{Prototype}
+\plan{Terminal demo (Alice, Bob, observer), building-block lab in the
+browser, protocol visualizer, pairing of two laptops via 4-digit code.
+One screenshot (docs/img/demo-three-terminals).}
+
+% =====================================================================
+\section{Evaluation}\label{sec:eval}
+\plan{$\approx$2 pages, the core. Source: report drafts
+\texttt{building-blocks.md}. Metrics as agreed with the supervisor
+(30.10.): signatures per second, signing time, verification time,
+messages, bytes. Comparison with plain ECDSA only as context, not as the
+main result (decision 30.10.).}
+
+\subsection{Methodology}
+\plan{Hardware, Python version, rounds per configuration, same-host
+baseline, how time is measured.}
+
+\subsection{Cost per Operation}
+\plan{Micro-benchmark table: Paillier encryption/decryption, exponentiation,
+EC operations.}
+
+\subsection{Building-Block Matrix}
+\plan{Main table + bar chart: baseline $\approx$2262\,ms $\rightarrow$
+best configuration; signatures/s (up to 110/s, 135$\times$).}
+
+\subsection{Network: Wi-Fi and Simulated Delay}
+\plan{Wi-Fi hotspot measurements, Docker with added delay; why batching
+(14 $\rightarrow$ 4 messages) matters only over a real network.}
+
+\subsection{Discussion of Results}
+\plan{Where the time goes (Paillier dominates); would rewriting in C help.}
+
+% =====================================================================
+\section{Security: Threat Model and Attack Surface}\label{sec:security}
+\plan{$\approx$1.5 pages. Source: \texttt{threat-model.md}. Supervisor's
+main request.}
+
+\subsection{Semi-Honest Model}
+\plan{What we assume; what we left out compared with GG18 (range proofs,
+ZK proofs).}
+
+\subsection{Experiment: MtA without $\beta'$}
+\plan{Our experiment: Bob omits $\beta'$, Alice recovers his key share.
+Figure or worked toy-curve example.}
+
+\subsection{Attacks by a Malicious Party}
+\plan{Out-of-range input $a$; weak Paillier key; $\beta'$ too large
+(selective failure); why $B = n^2\cdot 2^{40}$. Link to Alpha-Rays
+\cite{alpharays} and Makriyannis--Peled \cite{mpnote}.}
+
+\subsection{Consequences for Custody}
+\plan{What an attacker gains in the wallet scenario; what a production
+system needs (CGGMP \cite{cggmp}).}
+
+% =====================================================================
+\section{Conclusion}
+\plan{$\approx$0.5 page. Answer to the research question in numbers;
+limitations (Python, semi-honest, two devices only); future work (range
+proofs, C implementation, more parties).}
+
+% =====================================================================
+\printbibliography
+
+\section*{Contribution Statement}
+\plan{Grade is shared, so the statement documents who did what. Built
+from the git history (counts regenerated at submission) plus work that is
+not in git. Hours and share: to be filled in by both members.}
+
+\begin{table}[h]
+  \centering\small
+  \caption{Contributions per member.}
+  \begin{tabularx}{\columnwidth}{@{}l X@{}}
+    \toprule
+    Member & Main contributions \\
+    \midrule
+    B.\ Marinho &
+      Repository setup; curve arithmetic, pure-Python ECDSA, secret
+      sharing; trace recorder and protocol visualizer (Oct); Wi-Fi and
+      Docker network measurements, micro-benchmark, evaluation draft
+      (Dec); review and merge of PRs \#1, \#2 \\
+    K.\ Belo da Silva &
+      Paillier, MtA, two-party signing, terminal demo (Oct); swappable
+      building blocks, MtA reuse, batched flow, building-block lab,
+      Wi-Fi pairing; threat model (Nov); custody demo, diagrams, final
+      report (Dec/Jan) \\
+    Both &
+      Protocol design and supervisor meetings; midterm presentation
+      (07.10.), video (02.12.), SCS presentation (08.12.) \\
+    \midrule
+    Commits & Marinho \textcolor{red}{[n]}, Belo da Silva \textcolor{red}{[n]} (no merges) \\
+    Hours & Marinho \textcolor{red}{[h]}, Belo da Silva \textcolor{red}{[h]} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section*{List of Aids}
+\begin{table}[h]
+  \centering
+  \caption{Aids used in this project}
+  \begin{tabular}{ll}
+    \toprule
+    Aid & Purpose \\
+    \midrule
+    Claude (Anthropic) & \textcolor{red}{[per StudentWeb rules]} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\end{document}

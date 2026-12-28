@@ -5,7 +5,7 @@ import urllib.request
 
 import pytest
 
-from twoparty import config, lab, ui_server
+from twoparty import config, lab, ui_server, wallet
 from twoparty.config import Config
 
 
@@ -52,7 +52,8 @@ def test_study_toy_curve(server):
     msgs = [e for e in t["events"] if e["kind"] == "message"]
     # 14 per signature, + 12 per restart (delta, r or s = 0 happens on the toy curve), + 2 setup
     restarts, rest = divmod(t["signing_messages"] - 14, 12)
-    assert rest == 0 and restarts >= 0 and len(msgs) == t["signing_messages"] + 2
+    assert rest == 0 and restarts >= 0
+    assert len(msgs) == t["signing_messages"] + t["setup_messages"] and t["setup_messages"] % 2 == 0
     assert {e["party"] for e in t["events"]} == {"alice", "bob", "verifier"}
     enc = [e for e in t["events"] if e["kind"] == "step" and "Enc(a)" in e["step"]]
     assert len(enc) == 4 * (restarts + 1) and all("paillier_enc" in e["rows"] for e in enc)
@@ -111,3 +112,26 @@ def test_study_protocol_variants(server):
                                              "curve": "toy", "message": "1 coin to Carol"})
     assert status == 200 and t["valid"] is True
     assert t["signing_messages"] % 4 == 0 and t["signing_messages"] < 14
+
+
+def test_study_signs_a_wallet_transaction(server):
+    status, t = post(server + "/api/study", {"config": {}, "curve": "toy",
+                                             "transaction": {"to": "wcarol", "amount": "0.05"}})
+    assert status == 200 and t["valid"] is True
+    assert t["transaction"] == {"from": t["wallet"], "to": "wcarol", "amount": "0.05 BTC"}
+    assert t["message"] == wallet.encode(t["transaction"])
+    # Both parties build the same text from their own Q, after the setup
+    tx_steps = [e for e in t["events"] if e["kind"] == "step" and e["step"] == lab.TX_STEP]
+    assert {e["party"] for e in tx_steps} == {"alice", "bob"}
+    assert all(e["values"]["transaction"] == t["message"] for e in tx_steps)
+    # Without anything: 0.05 BTC to Carol's example wallet
+    status, t = post(server + "/api/study", {"config": {}, "curve": "toy"})
+    assert t["transaction"]["to"] == wallet.example_address(lab.CURVES["toy"])
+    status, body = post(server + "/api/study", {"config": {}, "curve": "toy",
+                                                "transaction": {"amount": "-1"}})
+    assert status == 400 and "positive" in body["error"]
+
+
+def test_study_free_message_still_works():
+    t = lab.study(Config(flow="batched"), "toy", "1 coin to Carol")
+    assert t["valid"] and t["message"] == "1 coin to Carol" and t["transaction"] is None

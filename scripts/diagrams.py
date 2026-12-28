@@ -1,0 +1,347 @@
+"""Write the diagram sources in docs/diagrams/ from the code.
+
+    python scripts/diagrams.py        # then scripts/diagrams.sh renders them
+
+architecture.dot      components of src/twoparty in layers. The arrows are
+                      the real imports between them (read with ast, as in
+                      uml.py); only the grouping is chosen here, in LAYERS.
+signing-sequential.svg  one two-party signature, the default flow:
+                      2 setup messages, then 14 per signature.
+signing-batched.svg   the same signature with flow=batched: 4 messages.
+mta.svg               the MtA sub-protocol (mta.py), 2 messages.
+
+The sequence diagrams are written as data (FLOWS) and drawn as SVG here,
+without a library. tests/test_diagrams.py runs real signatures and checks
+that every message in FLOWS carries exactly the keys the code sends, so the
+pictures cannot drift away from protocol.py unnoticed.
+
+Print-friendly: white background, black and grey, one accent colour.
+"""
+import argparse
+import ast
+from html import escape
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PKG = ROOT / "src" / "twoparty"
+OUT = ROOT / "docs" / "diagrams"
+
+ACCENT = "#1f5fa8"
+GREY = "#6b6b6b"
+LIGHT = "#f2f2f2"
+FONT = "Helvetica, Arial, sans-serif"
+
+# ---- architecture -------------------------------------------------------------
+
+# Layers top to bottom; each layer holds components, each component some
+# modules. Every module of the package must be in exactly one component
+# (checked in architecture_dot), so a new module cannot be left out silently.
+# The arrows between components are computed from the real imports.
+LAYERS = [
+    ("Front-ends", [
+        ("cli", "Command line", "benchmark, matrix, baseline", ["__main__"]),
+        ("demo", "Terminal demo", "Alice, Bob, network observer", ["demo"]),
+        ("lab", "Building-block lab", "study and benchmark mode", ["ui_server", "lab", "pairing"]),
+        ("viz", "Protocol visualizer", "trace for web/", ["trace"]),
+    ]),
+    ("Measurement", [
+        ("bench", "Benchmark", "timing, CSV rows", ["bench"]),
+    ]),
+    ("Protocol", [
+        ("wallet", "Use case", "joint wallet, transaction", ["wallet"]),
+        ("protocol", "Two-party signing", "setup, sign (14 or 4 msgs)", ["protocol"]),
+        ("mta", "MtA", "a·b into α + β", ["mta"]),
+        ("config", "Building blocks", "one variant per row", ["config"]),
+    ]),
+    ("Cryptography", [
+        ("paillier", "Paillier", "naive, CRT, precomputed", ["paillier"]),
+        ("ecc", "Curves and ECDSA", "pure Python or libsecp256k1",
+         ["ec", "ec_libsecp", "ecdsa_pure"]),
+        ("baseline", "Single-device baseline", "and additive sharing",
+         ["ecdsa_baseline", "curve", "sharing"]),
+    ]),
+    ("Transport", [
+        ("net", "Channel", "TCP, JSON or binary, counts", ["net"]),
+        ("lan", "Wi-Fi pairing", "4-digit code, UDP", ["lan"]),
+    ]),
+]
+EXTERNAL = [  # (id, label, modules that import it): third-party, not ours
+    # bench, demo and lab also call coincurve to double-check signatures; left
+    # out to keep the picture readable.
+    ("coincurve", "coincurve (libsecp256k1)", ["curve", "ec_libsecp"]),
+    ("gmpy2", "gmpy2 (GMP), optional", ["paillier"]),
+]
+PAGES = [  # browser pages and how they get their data (not imports)
+    ("web_lab", "web/lab/ page", "lab", "HTTP, JSON"),
+    ("web_viz", "web/ page", "viz", "web/data/*.json"),
+]
+
+
+def imports() -> dict[str, set[str]]:
+    """{module: modules of the package it imports}, from the source code."""
+    out = {}
+    for path in sorted(PKG.glob("*.py")):
+        name = path.stem
+        if name == "__init__":
+            continue
+        deps = set()
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                if node.module:                      # from .ec import X
+                    deps.add(node.module.split(".")[0])
+                else:                                # from . import a, b
+                    deps.update(a.name for a in node.names)
+        out[name] = deps - {name}
+    return out
+
+
+def component_edges() -> set[tuple[str, str]]:
+    """(component, component) for every import that crosses components."""
+    owner = {m: cid for _, comps in LAYERS for cid, _, _, mods in comps for m in mods}
+    deps = imports()
+    missing = set(deps) - set(owner)
+    if missing:
+        raise SystemExit(f"add these modules to LAYERS in scripts/diagrams.py: {sorted(missing)}")
+    return {(owner[m], owner[d]) for m, ds in deps.items() for d in ds if owner[m] != owner[d]}
+
+
+def _html(title: str, sub: str, mods: list[str]) -> str:
+    files = ", ".join(f"{m}.py" for m in mods)
+    return (f'<<b>{escape(title)}</b><br/><font point-size="8">{escape(sub)}</font>'
+            f'<br/><font point-size="8" color="{GREY}">{escape(files)}</font>>')
+
+
+def architecture_dot() -> str:
+    edges = component_edges()
+    lines = [
+        "// Generated by scripts/diagrams.py; arrows from the imports in src/twoparty.",
+        "digraph architecture {",
+        '  graph [rankdir=TB, bgcolor="white", fontname="Helvetica", fontsize=10, '
+        'nodesep=0.15, ranksep=0.35, newrank=true];',
+        '  node [shape=box, style="rounded,filled", fillcolor="white", color="#333333", '
+        'fontname="Helvetica", fontsize=10, margin="0.10,0.05"];',
+        f'  edge [color="{GREY}", arrowsize=0.5, penwidth=0.8];',
+    ]
+    for i, (title, comps) in enumerate(LAYERS):
+        lines.append(f"  subgraph cluster_{i} {{")
+        lines.append(f'    label="{title}"; labeljust="l"; style="filled"; fillcolor="{LIGHT}"; '
+                     'color="#cccccc"; fontname="Helvetica-Bold";')
+        for cid, t, sub, mods in comps:
+            accent = f', color="{ACCENT}", penwidth=1.6' if cid in ("protocol", "mta") else ""
+            lines.append(f'    "{cid}" [label={_html(t, sub, mods)}{accent}];')
+        lines.append("    { rank=same; " + " ".join(f'"{c[0]}";' for c in comps) + " }")
+        lines.append("  }")
+    lines.append('  subgraph cluster_ext { label="Third-party libraries"; labeljust="l"; '
+                 'style="dashed"; color="#bbbbbb"; fontname="Helvetica-Bold";')
+    for ext, label, _ in EXTERNAL:
+        lines.append(f'    "{ext}" [label="{label}", style="rounded,dashed", fontsize=9];')
+    lines.append('    { rank=same; ' + " ".join(f'"{e[0]}";' for e in EXTERNAL) + " }")
+    lines.append("  }")
+    for page, label, comp, how in PAGES:
+        lines.append(f'  "{page}" [label="{label}", shape=note, fontsize=9];')
+        lines.append(f'  "{page}" -> "{comp}" [style=dashed, color="{ACCENT}", '
+                     f'fontcolor="{ACCENT}", label=" {how}", fontsize=8, fontname="Helvetica"];')
+    lines.append('  { rank=min; ' + " ".join(f'"{p[0]}";' for p in PAGES) + " }")
+    for a, b in sorted(edges):
+        lines.append(f'  "{a}" -> "{b}";')
+    owner = {m: cid for _, comps in LAYERS for cid, _, _, mods in comps for m in mods}
+    for ext, _, users in EXTERNAL:
+        for comp in sorted({owner[u] for u in users}):
+            lines.append(f'  "{comp}" -> "{ext}" [style=dashed];')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+# ---- sequence diagrams -----------------------------------------------------------
+
+# Items:
+#   ("phase", title)                      a full-width band
+#   ("note", alice_lines, bob_lines)      local computation, one box per side
+#                                         (None: nothing on that side)
+#   ("both", lines)                       one box across both lanes
+#   ("msg", "A>B" | "B>A", label, keys)   one message; keys = what the code sends
+#   ("group", title) ... ("end",)         a dashed frame, e.g. one MtA
+
+def _mta(name: str, a: str, b: str) -> list:
+    return [("group", f"MtA({a}, {b}): α[{name}] + β[{name}] = {a}·{b}"),
+            ("msg", "A>B", f"c_A = Enc({a})", ["c_A"]),
+            ("msg", "B>A", f"c_B = c_A^{b} · Enc(β′)", ["c_B"]),
+            ("end",)]
+
+
+SETUP = [
+    ("phase", "Setup, once per wallet (2 messages)"),
+    ("note", ["Paillier key: N = p·q (2048 bit)", "pick d1,  Q1 = d1·G"],
+             ["pick d2,  Q2 = d2·G"]),
+    ("msg", "A>B", "N, Q1", ["N", "Q"]),
+    ("msg", "B>A", "Q2", ["Q"]),
+    ("both", ["Q = Q1 + Q2: public key of the joint wallet (d = d1 + d2 exists nowhere)"]),
+]
+
+SEQUENTIAL = SETUP + [
+    ("phase", "Signing one transaction m (14 messages), e = SHA-256(m) mod n"),
+    ("note", ["pick k1, γ1;  Γ1 = γ1·G"], ["pick k2, γ2;  Γ2 = γ2·G"]),
+    ("msg", "A>B", "Γ1", ["Gamma"]),
+    ("msg", "B>A", "Γ2", ["Gamma"]),
+    *_mta("k1*gamma2", "k1", "γ2"),
+    *_mta("gamma1*k2", "γ1", "k2"),
+    ("note", ["δ1 = k1·γ1 + α[k1γ2] + α[γ1k2]"], ["δ2 = k2·γ2 + β[k1γ2] + β[γ1k2]"]),
+    *_mta("k1*d2", "k1", "d2"),
+    *_mta("d1*k2", "d1", "k2"),
+    ("note", ["σ1 = k1·d1 + α[k1d2] + α[d1k2]"], ["σ2 = k2·d2 + β[k1d2] + β[d1k2]"]),
+    ("msg", "A>B", "δ1", ["delta"]),
+    ("msg", "B>A", "δ2", ["delta"]),
+    ("both", ["δ = δ1 + δ2 = k·γ;   R = δ⁻¹·(Γ1 + Γ2) = k⁻¹·G;   r = x(R) mod n"]),
+    ("note", ["s1 = e·k1 + r·σ1"], ["s2 = e·k2 + r·σ2"]),
+    ("msg", "A>B", "s1", ["s"]),
+    ("msg", "B>A", "s2", ["s"]),
+    ("both", ["s = s1 + s2 (low s).  (r, s) is a normal ECDSA signature under Q.",
+              "If δ, r or s is 0, both see it and start again with new k_i, γ_i."]),
+]
+
+BATCHED = SETUP + [
+    ("phase", "Signing one transaction m, flow = batched (4 messages)"),
+    ("note", ["pick k1, γ1;  Γ1 = γ1·G",
+              "c_A = Enc(k1), Enc(γ1), Enc(k1), Enc(d1)"], None),
+    ("msg", "A>B", "Γ1, four c_A", ["Gamma", "c_A"]),
+    ("note", None, ["pick k2, γ2;  Γ2 = γ2·G",
+                    "per MtA: c_B = c_A^b · Enc(β′), β = −β′",
+                    "δ2, σ2 (his β are his own random numbers)"]),
+    ("msg", "B>A", "Γ2, four c_B, δ2", ["Gamma", "c_B", "delta"]),
+    ("note", ["α = Dec(c_B) mod n (four times)", "δ1, σ1;  δ = δ1 + δ2",
+              "R = δ⁻¹·(Γ1 + Γ2),  r = x(R) mod n", "s1 = e·k1 + r·σ1"], None),
+    ("msg", "A>B", "δ1, s1", ["delta", "s"]),
+    ("note", None, ["δ, R, r as Alice", "s2 = e·k2 + r·σ2"]),
+    ("msg", "B>A", "s2", ["s"]),
+    ("both", ["s = s1 + s2 (low s): the same signature as in the 14-message flow.",
+              "With mta = reuse: Enc(d1) travels once in the setup message,",
+              "and the first message carries only Enc(k1), Enc(γ1)."]),
+]
+
+MTA = [
+    ("note", ["holds a;  Paillier key N = p·q"], ["holds b;  knows only N"]),
+    ("msg", "A>B", "c_A = Enc(a)", ["c_A"]),
+    ("note", None, ["β′ random in [0, B),  B = n²·2⁴⁰",
+                    "c_B = c_A^b · Enc(β′) = Enc(a·b + β′)",
+                    "β = −β′ mod n"]),
+    ("msg", "B>A", "c_B", ["c_B"]),
+    ("note", ["α = Dec(c_B) mod n"], None),
+    ("both", ["α + β = a·b (mod n). N > n² + B, so a·b + β′ never wraps mod N.",
+              "Without β′ (the experiment): α = a·b mod n, so Alice gets b = α·a⁻¹."]),
+]
+
+FLOWS = {
+    "signing-sequential": ("Two-party signing, default flow (protocol.py)", SEQUENTIAL),
+    "signing-batched": ("Two-party signing, flow = batched (protocol.py)", BATCHED),
+    "mta": ("MtA: a·b into α + β (mta.py)", MTA),
+}
+
+
+def messages(items: list) -> list[tuple[str, list[str]]]:
+    """[(direction, keys)] of a flow, in order (for tests/test_diagrams.py)."""
+    return [(it[1], it[3]) for it in items if it[0] == "msg"]
+
+
+W = 600                    # width of the picture
+LANE = {"A": 150, "B": 450}
+LINE = 14                  # text line height
+SIZE = 11                  # font size
+
+
+def _text(x, y, s, anchor="middle", weight="normal", color="#000", size=SIZE, style=""):
+    return (f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="{size}" '
+            f'font-weight="{weight}" fill="{color}"{style}>{escape(s)}</text>')
+
+
+def _box(x, y, w, h, fill="white", stroke="#888", dash=False, rx=3):
+    d = ' stroke-dasharray="4 3"' if dash else ""
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" '
+            f'stroke="{stroke}" stroke-width="0.8"{d}/>')
+
+
+def sequence_svg(title: str, items: list) -> str:
+    body, y = [], 64
+    groups = []            # open dashed frames: (y_start, title)
+    arrows = 0
+    for it in items:
+        kind = it[0]
+        if kind == "phase":
+            y += 6
+            body.append(_box(8, y, W - 16, 20, fill=LIGHT, stroke=LIGHT, rx=0))
+            body.append(_text(16, y + 14, it[1], anchor="start", weight="bold"))
+            y += 28
+        elif kind == "note":
+            h = 0
+            for side, lines in (("A", it[1]), ("B", it[2])):
+                if not lines:
+                    continue
+                bh = LINE * len(lines) + 8
+                x0 = 14 if side == "A" else W // 2 + 6
+                body.append(_box(x0, y, W // 2 - 20, bh, fill="white"))
+                for i, line in enumerate(lines):
+                    body.append(_text(x0 + 8, y + 15 + i * LINE, line, anchor="start"))
+                h = max(h, bh)
+            y += h + 8
+        elif kind == "both":
+            lines = it[1]
+            bh = LINE * len(lines) + 8
+            body.append(_box(14, y, W - 28, bh, fill="white", stroke="#444"))
+            for i, line in enumerate(lines):
+                body.append(_text(W // 2, y + 15 + i * LINE, line))
+            y += bh + 8
+        elif kind == "msg":
+            arrows += 1
+            frm, to = (LANE["A"], LANE["B"]) if it[1] == "A>B" else (LANE["B"], LANE["A"])
+            body.append(_text(W // 2, y + 11, it[2], color="#000"))
+            body.append(_text(min(frm, to) - 8, y + 21, f"{arrows}", anchor="end",
+                              color=GREY, size=9))
+            ay = y + 18
+            tip = to - 6 if to > frm else to + 6
+            body.append(f'<line x1="{frm}" y1="{ay}" x2="{tip}" y2="{ay}" stroke="{ACCENT}" '
+                        f'stroke-width="1.4"/>')
+            sgn = 1 if to > frm else -1
+            body.append(f'<path d="M{to},{ay} L{to - 8 * sgn},{ay - 4} L{to - 8 * sgn},{ay + 4} Z" '
+                        f'fill="{ACCENT}"/>')
+            y += 28
+        elif kind == "group":
+            groups.append((y, it[1]))
+            y += 16
+        elif kind == "end":
+            y0, gtitle = groups.pop()
+            body.insert(0, _box(LANE["A"] - 40, y0, LANE["B"] - LANE["A"] + 80, y - y0 + 2,
+                                fill="none", stroke=GREY, dash=True))
+            body.append(_text(LANE["A"] - 34, y0 + 12, gtitle, anchor="start", color=GREY, size=9))
+            y += 8
+    y += 10
+    height = y + 30
+    lifelines, head = [], []
+    for side, name in (("A", "Alice"), ("B", "Bob")):
+        x = LANE[side]
+        lifelines.append(f'<line x1="{x}" y1="52" x2="{x}" y2="{y}" stroke="#bbb" '
+                         'stroke-width="1"/>')
+        head.append(_box(x - 50, 30, 100, 22, fill="white", stroke="#000"))
+        head.append(_text(x, 45, name, weight="bold"))
+        head.append(_box(x - 50, y, 100, 22, fill="white", stroke="#000"))
+        head.append(_text(x, y + 15, name, weight="bold"))
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height + 4}" '
+            f'viewBox="0 0 {W} {height + 4}" font-family="{FONT}">\n'
+            f'<rect width="100%" height="100%" fill="white"/>\n'
+            + _text(W // 2, 18, title, weight="bold", size=12) + "\n"
+            + "\n".join(lifelines + body + head) + "\n</svg>\n")
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--out", type=Path, default=OUT)
+    a = p.parse_args(argv)
+    a.out.mkdir(parents=True, exist_ok=True)
+    (a.out / "architecture.dot").write_text(architecture_dot())
+    for name, (title, items) in FLOWS.items():
+        (a.out / f"{name}.svg").write_text(sequence_svg(title, items))
+    print(f"wrote architecture.dot and {len(FLOWS)} sequence diagrams to {a.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

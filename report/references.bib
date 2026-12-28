@@ -1,0 +1,143 @@
+% Sources taken from docs/report/threat-model.md (verified there unless noted).
+
+@inproceedings{gg18,
+  author    = {Gennaro, Rosario and Goldfeder, Steven},
+  title     = {Fast Multiparty Threshold {ECDSA} with Fast Trustless Setup},
+  booktitle = {Proceedings of the 2018 ACM SIGSAC Conference on Computer and Communications Security (CCS)},
+  year      = {2018},
+  note      = {Cryptology ePrint Archive 2019/114}
+}
+
+@inproceedings{lindell17,
+  author    = {Lindell, Yehuda},
+  title     = {Fast Secure Two-Party {ECDSA} Signing},
+  booktitle = {Advances in Cryptology -- CRYPTO 2017},
+  series    = {LNCS},
+  volume    = {10402},
+  pages     = {613--644},
+  year      = {2017},
+  note      = {Cryptology ePrint Archive 2017/552}
+}
+
+@inproceedings{cggmp,
+  author    = {Canetti, Ran and Gennaro, Rosario and Goldfeder, Steven and Makriyannis, Nikolaos and Peled, Udi},
+  title     = {{UC} Non-Interactive, Proactive, Threshold {ECDSA} with Identifiable Aborts},
+  booktitle = {Proceedings of the 2020 ACM SIGSAC Conference on Computer and Communications Security (CCS)},
+  year      = {2020},
+  note      = {Cryptology ePrint Archive 2021/060}
+}
+
+@misc{alpharays,
+  author       = {Tymokhanov, Dmytro and Shlomovits, Omer},
+  title        = {Alpha-Rays: Key Extraction Attacks on Threshold {ECDSA} Implementations},
+  howpublished = {Cryptology ePrint Archive, Paper 2021/1621},
+  year         = {2021}
+}
+
+% TODO: year and venue not confirmed (not on ePrint) -- check before submitting.
+@misc{mpnote,
+  author       = {Makriyannis, Nikolaos and Peled, Udi},
+  title        = {A Note on the Security of {GG18}},
+  howpublished = {Technical note, Fireblocks},
+  year         = {2021}
+}
+
+@misc{myg23,
+  author       = {Makriyannis, Nikolaos and Yomtov, Oren and Galansky, Arik},
+  title        = {Practical Key-Extraction Attacks in Leading {MPC} Wallets},
+  howpublished = {Cryptology ePrint Archive, Paper 2023/1234},
+  year         = {2023}
+}
+
+% ---------- Building blocks (Section 4.2) ----------
+
+@inproceedings{paillier99,
+  author    = {Paillier, Pascal},
+  title     = {Public-Key Cryptosystems Based on Composite Degree Residuosity Classes},
+  booktitle = {Advances in Cryptology -- EUROCRYPT '99},
+  series    = {LNCS},
+  volume    = {1592},
+  pages     = {223--238},
+  publisher = {Springer},
+  year      = {1999},
+  doi       = {10.1007/3-540-48910-X_16}
+}
+
+% TODO: add author list from the arXiv page.
+@misc{crtpaillier25,
+  title        = {Cost-Effective Optimization and Implementation of the {CRT}-{Paillier} Decryption Algorithm for Enhanced Performance},
+  howpublished = {arXiv:2506.17935},
+  year         = {2025},
+  url          = {https://arxiv.org/abs/2506.17935}
+}
+
+@misc{fastpaillier,
+  title        = {fast-paillier: Optimized {Paillier} encryption scheme (Rust crate), {CRT}-based encryption when the private key is known},
+  howpublished = {\url{https://lib.rs/crates/fast-paillier}},
+  note         = {Accessed 28 December 2026}
+}
+
+@article{egm96,
+  author  = {Even, Shimon and Goldreich, Oded and Micali, Silvio},
+  title   = {On-Line/Off-Line Digital Signatures},
+  journal = {Journal of Cryptology},
+  volume  = {9},
+  number  = {1},
+  pages   = {35--67},
+  year    = {1996},
+  doi     = {10.1007/BF02254791}
+}
+
+% TODO: verify author list on arXiv before submitting.
+@misc{kmeans14,
+  author       = {Samanthula, Bharath K. and Rao, Fang-Yu and Bertino, Elisa and Yi, Xun and Liu, Dongxi},
+  title        = {Privacy-Preserving and Outsourced Multi-User k-Means Clustering},
+  howpublished = {arXiv:1412.4378},
+  year         = {2014},
+  note         = {Offline computation of $r^N \bmod N^2$ for Paillier encryption}
+}
+
+@manual{gmp,
+  author       = {Granlund, Torbj{\"o}rn and {the GMP development team}},
+  title        = {{GNU MP}: The {GNU} Multiple Precision Arithmetic Library},
+  url          = {https://gmplib.org/manual/},
+  note         = {Accessed 28 December 2026}
+}
+
+@misc{phe,
+  author       = {{CSIRO's Data61}},
+  title        = {python-paillier ({phe}): Partially Homomorphic Encryption library for Python},
+  howpublished = {\url{https://github.com/data61/python-paillier}},
+  note         = {Uses gmpy2 for powmod when available; accessed 28 December 2026}
+}
+
+@misc{libsecp,
+  author       = {{Bitcoin Core contributors}},
+  title        = {libsecp256k1: Optimized {C} library for {ECDSA} signatures and secret/public key operations on curve secp256k1},
+  howpublished = {\url{https://github.com/bitcoin-core/secp256k1}},
+  note         = {Accessed 28 December 2026}
+}
+
+@misc{coincurve,
+  author       = {Lev, Ofek},
+  title        = {coincurve: Cross-platform {Python} {CFFI} bindings for libsecp256k1},
+  howpublished = {\url{https://github.com/ofek/coincurve}},
+  note         = {Accessed 28 December 2026}
+}
+
+@misc{rfc8259,
+  author       = {Bray, Tim},
+  title        = {The {JavaScript Object Notation (JSON)} Data Interchange Format},
+  howpublished = {RFC 8259},
+  year         = {2017},
+  doi          = {10.17487/RFC8259}
+}
+
+@techreport{nist80057,
+  author      = {Barker, Elaine},
+  title       = {Recommendation for Key Management: Part 1 -- General},
+  institution = {National Institute of Standards and Technology},
+  number      = {SP 800-57 Part 1 Rev.~5},
+  year        = {2020},
+  doi         = {10.6028/NIST.SP.800-57pt1r5}
+}

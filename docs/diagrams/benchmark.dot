@@ -1,0 +1,30 @@
+// How one benchmark run works: python -m twoparty --task matrix, or the lab's
+// benchmark mode (lab.Job). Hand-written; checked against __main__.run_matrix,
+// bench.sign_alice / sign_bob and lab.Job. Render with scripts/diagrams.sh.
+digraph benchmark {
+  graph [rankdir=TB, bgcolor="white", fontname="Helvetica", fontsize=10, nodesep=0.25, ranksep=0.28];
+  node [shape=box, style="rounded,filled", fillcolor="white", color="#333333",
+        fontname="Helvetica", fontsize=10, margin="0.12,0.06"];
+  edge [color="#6b6b6b", arrowsize=0.6, penwidth=0.9, fontname="Helvetica", fontsize=8];
+
+  start [label=<<b>Start</b><br/><font point-size="8">--task matrix [--peer HOST:PORT | --lan --code]<br/>or lab: benchmark mode</font>>];
+  bob [label=<<b>Bob</b><br/><font point-size="8">own process on localhost (default),<br/>Docker container, or the other laptop</font>>, style="rounded,dashed"];
+  configs [label=<<b>Configurations</b><br/><font point-size="8">original, every variant alone,<br/>all speed-ups together (config.py)</font>>];
+  keygen [label=<<b>Paillier key</b> per size, made once<br/><font point-size="8">reused for every row, keygen_ms apart</font>>];
+  hello [label=<<b>Connect, hello</b><br/><font point-size="8">{task: sign, curve, rounds, config}<br/>then both switch to the chosen wire format</font>>];
+  setup [label=<<b>Setup</b> (2 messages)<br/><font point-size="8">key shares, joint Q; setup_ms apart</font>>];
+  offline [label=<<b>Offline</b><br/><font point-size="8">paillier_enc = precomputed: both fill an r^N pool<br/>(otherwise nothing); Bob answers "ready";<br/>offline_ms = the slower side</font>>];
+  sign [label=<<b>Sign tx-0 … tx-(N−1)</b><br/><font point-size="8">timed on Alice's side, first message to (r, s);<br/>messages and bytes counted per signature</font>>, color="#1f5fa8", penwidth=1.6];
+  verify [label=<<b>Verify</b> each signature<br/><font point-size="8">timed: ECDSA with the chosen curve variant;<br/>untimed: second check, a wrong one stops the run</font>>];
+  row [label=<<b>One CSV row</b> per configuration<br/><font point-size="8">mean, median, p95, sig/s, verify ms,<br/>msgs and bytes per signature, offline ms</font>>];
+  csv [label=<benchmark/results/<br/><font point-size="8">matrix-*.csv (command line), lab-*.csv (lab)</font>>, shape=note];
+
+  start -> configs;
+  start -> bob [style=dashed, label=" starts or finds"];
+  configs -> keygen -> hello -> setup -> offline -> sign -> verify;
+  verify -> sign [label=" next round", constraint=false];
+  verify -> row -> csv;
+  row -> configs [label=" next configuration", constraint=false, style=dashed];
+  hello -> bob [style=dashed, color="#1f5fa8", label=" TCP"];
+  { rank=same; hello; bob; }
+}

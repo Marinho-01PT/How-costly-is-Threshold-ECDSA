@@ -28,6 +28,12 @@ and Bob; the other laptop is Alice. --role alice swaps that. --show-network
 also prints the network view on the host. Pace "all" means Enter on both
 laptops; "observer" is not offered, since nobody sits at the relay.
 
+The use case: Alice and Bob jointly own one wallet, the joint public key
+Q = Q1 + Q2. Alice proposes a transaction from it (recipient and amount),
+Bob approves it, and only then do they sign it together. The signed message
+is the transaction text (wallet.py), hashed to e as any message. --to and
+--amount give the transaction up front; --message signs free text instead.
+
 Alice and Bob print every value they compute, the observer only what the
 network sees. With --events FILE the observer also writes everything,
 Alice's and Bob's inside view included, as JSON lines (values typed as in
@@ -44,7 +50,7 @@ import time
 
 from coincurve import PublicKey
 
-from . import ecdsa_baseline, ecdsa_pure, lan, mta, net, protocol
+from . import ecdsa_baseline, ecdsa_pure, lan, mta, net, protocol, wallet
 from .ec import CURVES, SECP256K1
 from .trace import encode
 
@@ -226,24 +232,54 @@ def join(a, who: str):
     return ch, settings, curve, Narrator(who, settings, curve, a.full, ch)
 
 
+def show_wallet(who: str, curve, Q) -> None:
+    print(f"\n[{who}] joint wallet {wallet.wallet_id(curve, Q)} (public key Q = Q1 + Q2);"
+          " every transaction from it needs Alice and Bob")
+
+
+def ask_transaction(a, curve, Q) -> str:
+    """The text Alice proposes: a transaction from the joint wallet, or --message."""
+    if a.message is not None:
+        return a.message
+    if a.amount is not None or a.to is not None:
+        return wallet.message(curve, Q, a.to or wallet.example_address(curve), a.amount or "0.05")
+    while True:
+        amount = input(f"\n[Alice] amount in {wallet.UNIT} to send (empty: quit): ").strip()
+        if not amount:
+            return ""
+        carol = wallet.example_address(curve)
+        to = input(f"[Alice] to which wallet (Enter: Carol, {carol}): ").strip() or carol
+        try:
+            return wallet.message(curve, Q, to, amount)
+        except ValueError as exc:
+            print(f"[Alice] {exc}, try again.")
+
+
+def proposal(text: str) -> str:
+    tx = wallet.decode(text)
+    return f"transaction: {wallet.describe(tx)}" if tx else repr(text)
+
+
 def run_alice(a) -> int:
     ch, settings, curve, say = join(a, "Alice")
     key, d1, Q = protocol.setup_alice(ch, curve, show=say, mask_bits=settings["mask_bits"])
     Q2 = curve.add(Q, curve.neg(curve.base_mul(d1)))  # Bob's public share
+    show_wallet("Alice", curve, Q)
     while True:
-        text = a.message if a.message is not None else input(
-            "\n[Alice] message to sign (empty: quit): ")
+        text = ask_transaction(a, curve, Q)
         if not text:
             break
         ch.send({"msg": text})
-        print(f"[Alice] waiting for Bob to approve {text!r} ...")
+        if wallet.decode(text):
+            print(f"[Alice] signed text: {text}")
+        print(f"[Alice] waiting for Bob to approve the {proposal(text)} ...")
         if not ch.recv()["approve"]:
             print("[Alice] Bob declined, nothing was signed.")
         else:
             sig = protocol.sign_alice(ch, curve, key, d1, text.encode(), show=say)
             check("Alice", curve, Q, text.encode(), sig)
             attack(say.values, d1, Q2, curve, a.full)
-        if a.message is not None:
+        if a.message is not None or a.amount is not None or a.to is not None:
             break
     ch.close()
     return 0
@@ -264,10 +300,15 @@ def attack(v: dict, d1: int, Q2, curve, full: bool) -> None:
 def run_bob(a) -> int:
     ch, settings, curve, say = join(a, "Bob")
     N, d2, Q = protocol.setup_bob(ch, curve, show=say, mask_bits=settings["mask_bits"])
+    show_wallet("Bob", curve, Q)
     try:
         while True:
             text = ch.recv()["msg"]
-            print(f"\n[Bob] Alice wants to sign {text!r}")
+            print(f"\n[Bob] Alice proposes the {proposal(text)}")
+            tx = wallet.decode(text)
+            if tx is not None:
+                ours = tx["from"] == wallet.wallet_id(curve, Q)
+                print(f"[Bob] from our joint wallet: {'yes' if ours else 'NO, another wallet'}")
             ok = settings["pace"] == "run" or input(
                 "[Bob] approve? [y/N] ").strip().lower() in ("y", "yes", "j", "ja")
             ch.send({"approve": ok})
@@ -298,7 +339,7 @@ class Wire:
         if "Q" in msg:
             return "setup: Bob's public key share Q2 = d2*G"
         if "msg" in msg:
-            return "the message Alice wants to sign, in plain text"
+            return "the transaction (or message) Alice wants to sign, in plain text"
         if "approve" in msg:
             return "Bob's answer: " + ("approved" if msg["approve"] else "declined")
         if "Gamma" in msg:
@@ -539,7 +580,9 @@ def main(argv=None) -> int:
     p.add_argument("--pace", choices=["all", "observer", "run"], help="observer: skip the question")
     p.add_argument("--experiment", choices=["no", "yes"], help="observer: skip the question")
     p.add_argument("--events", help="observer: write every event as JSON lines to this file")
-    p.add_argument("--message", help="alice: sign this one message, then quit")
+    p.add_argument("--message", help="alice: sign this free text once, then quit")
+    p.add_argument("--to", help="alice: send to this wallet id (default: Carol's example)")
+    p.add_argument("--amount", help=f"alice: amount in {wallet.UNIT} (default 0.05), then quit")
     p.add_argument("--full", action="store_true", help="print long numbers in full")
     a = p.parse_args(argv)
     if a.role == "lan":

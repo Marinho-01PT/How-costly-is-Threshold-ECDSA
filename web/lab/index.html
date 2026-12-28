@@ -13,6 +13,9 @@
 <h1>Two-party ECDSA: building-block lab</h1>
 <p>Choose one variant per building block. Study mode runs one signature and lists every step;
 benchmark mode runs many signatures and measures them. Alice and Bob are real processes talking over a socket.</p>
+<p class="note">Use case: Alice and Bob jointly own one wallet. Its public key is the joint key Q = Q1 + Q2,
+and every transaction from it needs both of them. Study mode signs such a transaction. The wallet id is a hash of Q,
+not a Bitcoin address, and nothing is sent to any network.</p>
 
 <form id="top" class="line">
   <label>Curve <select id="curve"></select></label>
@@ -75,7 +78,8 @@ benchmark mode runs many signatures and measures them. Alice and Bob are real pr
   <section id="study">
     <h2>Study mode</h2>
     <form id="study-form" class="line">
-      <label class="grow">Message <input id="message" type="text" value="Alice and Bob send 1 coin to Carol" autocomplete="off"></label>
+      <label>Send <input id="amount" type="text" value="0.05" size="8" autocomplete="off" aria-describedby="unit"> <span id="unit">BTC</span></label>
+      <label class="grow">to <input id="to" type="text" value="" placeholder="empty = Carol's example wallet" autocomplete="off"></label>
       <button type="submit" id="study-run">Run one signature</button>
     </form>
     <p id="study-status" class="status" role="status"></p>

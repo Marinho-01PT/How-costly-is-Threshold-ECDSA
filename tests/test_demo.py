@@ -13,7 +13,7 @@ def free_port() -> int:
     return port
 
 
-def run_demo(mode="toy", experiment="no", events=None, message="pay 1 BTC to Bob"):
+def run_demo(mode="toy", experiment="no", events=None, message="pay 1 BTC to Bob", alice=None):
     """Observer and Bob in threads, Alice here. pace=run: nobody waits for Enter."""
     hub = f"127.0.0.1:{free_port()}"
     obs_args = ["observer", "--listen", hub, "--mode", mode, "--pace", "run",
@@ -24,7 +24,7 @@ def run_demo(mode="toy", experiment="no", events=None, message="pay 1 BTC to Bob
                threading.Thread(target=demo.main, args=(["bob", "--hub", hub],), daemon=True)]
     for t in threads:
         t.start()
-    assert demo.main(["alice", "--hub", hub, "--message", message]) == 0
+    assert demo.main(["alice", "--hub", hub, *(alice or ["--message", message])]) == 0
     for t in threads:
         t.join(timeout=10)
 
@@ -38,6 +38,15 @@ def test_demo_signs(capsys):
     # 2 setup + 2 (message, approval) + 14 for the signature (+ 12 per restart)
     assert "[network] #18 " in out
     assert "anyone on the network can now compute" in out
+
+
+def test_demo_signs_a_wallet_transaction(capsys):
+    run_demo(alice=["--amount", "0.05", "--to", "wcarol"])
+    out = capsys.readouterr().out
+    assert "[Alice] joint wallet w" in out and "[Bob] joint wallet w" in out
+    assert '"to":"wcarol","amount":"0.05 BTC"}' in out
+    assert "[Bob] from our joint wallet: yes" in out
+    assert "[Alice] signature valid" in out and "[Bob] signature valid" in out
 
 
 def test_study_mode_fills_in_the_formulas(capsys):

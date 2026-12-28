@@ -114,9 +114,11 @@ between two laptops are added once measured.*
   semi-honest prototype is enough. The documentation describes which attacks
   would then be possible and how real wallets prevent them
   (`docs/report/threat-model.md`).
-- **No real Bitcoin network.** The demo signs a transaction text such as
-  "Alice and Bob send 0.1 BTC to Carol". The signature would be valid on
-  Bitcoin, but nothing is sent.
+- **No real Bitcoin network.** The demo signs a small transaction text from
+  the joint wallet, such as "0.05 BTC from wallet w7487... to Carol's wallet".
+  The signature is a normal ECDSA signature on Bitcoin's curve, but the text
+  is not a Bitcoin transaction and the wallet id is not a Bitcoin address, so
+  nothing could be sent, and nothing is.
 
 ## Team
 

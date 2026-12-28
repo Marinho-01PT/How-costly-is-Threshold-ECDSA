@@ -134,7 +134,8 @@ $("#study-form").addEventListener("submit", async (ev) => {
   try {
     const res = await fetch("/api/study", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ config: state.config, curve: state.curve, message: $("#message").value }),
+      body: JSON.stringify({ config: state.config, curve: state.curve,
+        transaction: { to: $("#to").value, amount: $("#amount").value } }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || res.statusText);
@@ -152,9 +153,12 @@ $("#study-form").addEventListener("submit", async (ev) => {
 
 function renderStudy() {
   const t = state.trace;
-  $("#summary").textContent =
+  const what = t.transaction
+    ? `Transaction: ${t.transaction.amount} from the joint wallet ${t.transaction.from} to ${t.transaction.to}. `
+    : `Message: "${t.message}". `;
+  $("#summary").textContent = what +
     `${t.valid ? "Signature valid" : "SIGNATURE INVALID"} (checked against the public key). ` +
-    `${t.signing_messages} messages for the signature plus 2 for the setup, ${t.bytes} bytes, ` +
+    `${t.signing_messages} messages for the signature plus ${t.setup_messages} for the setup, ${t.bytes} bytes, ` +
     `${ms(t.total_ms)} ms from setup to signature. Curve ${t.curve}, configuration ${t.label}. ` +
     `Bob: ${t.bob}.`;
   $("#timeline tbody").replaceChildren(...t.events.map((e, i) => el("tr", { "data-i": i, onclick: () => go(i) },
@@ -320,7 +324,7 @@ function showPair(st) {
     const last = st.last_study;
     $("#bob-last").hidden = !last;
     if (last) {
-      $("#bob-last-info").textContent = `Message "${last.message}", curve ${last.curve}, configuration ${last.label}, Alice at ${last.from}.`;
+      $("#bob-last-info").textContent = `Signed ${last.message}, curve ${last.curve}, configuration ${last.label}, Alice at ${last.from}.`;
       $("#bob-steps tbody").replaceChildren(...last.steps.map((x, i) =>
         el("tr", {}, el("td", {}, String(i + 1)), el("td", {}, x.step), el("td", {}, `${ms(x.spent_ms)} ms`))));
     }

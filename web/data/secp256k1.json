@@ -649,7 +649,7 @@
    "section": "mta",
    "title": "Multiplicative to additive conversion",
    "who": "both",
-   "description": "Alice holds a, Bob holds b. MtA turns the product a · b into two shares alpha + beta = a · b mod n without either side learning the other's input. Planned: we are waiting for the description from our supervisors.",
+   "description": "Alice holds a, Bob holds b. MtA turns the product a · b into two shares alpha + beta = a · b mod n without either side learning the other's input. Not animated on this page: the building-block lab (python -m twoparty ui, study mode) shows every MtA step with the real numbers.",
    "plain": "A way for two people to multiply their secret numbers without showing them to each other. Each one ends up with a piece of the result.",
    "terms": [
     "share"
@@ -665,7 +665,7 @@
    "section": "twoparty",
    "title": "Joint signature",
    "who": "both",
-   "description": "Alice and Bob create k together and use MtA for the products of secrets, so they produce a normal (r, s) without ever putting d together. Planned: follows once MtA is in place.",
+   "description": "Alice and Bob create k together and use MtA for the products of secrets, so they produce a normal (r, s) without ever putting d together. Not animated on this page: the building-block lab (python -m twoparty ui, study mode) runs one real two-party signature and shows every step and message.",
    "plain": "Alice and Bob produce one normal signature together. Nobody can tell from the signature that two devices were involved.",
    "terms": [
     "signature",
